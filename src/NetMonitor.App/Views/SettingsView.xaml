@@ -18,6 +18,13 @@
                     </Border>
                     <TextBlock Text="Liquid glass uses the Windows 11 acrylic backdrop, so the desktop shows through the window."
                                Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                    <DockPanel Margin="0,14,0,0" MaxWidth="440" HorizontalAlignment="Left" Width="440">
+                        <TextBlock Text="Window transparency" VerticalAlignment="Center" Margin="0,0,14,0" />
+                        <TextBlock x:Name="TransparencyText" DockPanel.Dock="Right" Width="40" TextAlignment="Right"
+                                   VerticalAlignment="Center" Style="{StaticResource SubText}" />
+                        <Slider x:Name="TransparencySlider" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"
+                                VerticalAlignment="Center" ValueChanged="Transparency_Changed" />
+                    </DockPanel>
                 </StackPanel>
             </Border>
 

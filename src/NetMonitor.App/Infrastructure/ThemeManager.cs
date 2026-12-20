@@ -15,9 +15,17 @@ public static class ThemeManager
 {
     private const string RegistryPath = @"Software\NetMonitor";
     private const string RegistryValue = "Theme";
+    private const string TransparencyValue = "Transparency";
+    private const double MaxTransparency = 0.85;
+    private static readonly string[] SurfaceKeys = ["BgBrush", "TitleBarBrush", "PanelBrush"];
 
     public static AppTheme Selected { get; private set; } = AppTheme.Dark;
     public static AppTheme Effective { get; private set; } = AppTheme.Dark;
+
+    /// <summary>Extra window transparency in percent (0 = the theme as designed).</summary>
+    public static int Transparency { get; private set; }
+
+    private static bool SeeThrough => Effective == AppTheme.Glass || Transparency > 0;
 
     /// <summary>Raised after the palette changed so custom-drawn controls can re-render.</summary>
     public static event Action? Changed;
@@ -28,6 +36,8 @@ public static class ThemeManager
         {
             if (Enum.TryParse<AppTheme>(key?.GetValue(RegistryValue) as string, out var saved))
                 Selected = saved;
+            if (key?.GetValue(TransparencyValue) is int transparency)
+                Transparency = Math.Clamp(transparency, 0, 100);
         }
         Apply(Selected, save: false);
         SystemEvents.UserPreferenceChanged += (_, e) =>
@@ -44,15 +54,7 @@ public static class ThemeManager
         if (effective != Effective || !save)
         {
             Effective = effective;
-            Application.Current.Resources.MergedDictionaries[0] =
-                new ResourceDictionary { Source = new Uri($"pack://application:,,,/Themes/{effective}.xaml") };
-            ChartPalette.Refresh();
-            foreach (Window window in Application.Current.Windows)
-            {
-                if (window is MainWindow)
-                    ApplyWindowEffects(window);
-            }
-            Changed?.Invoke();
+            LoadPalette();
         }
 
         if (save)
@@ -62,7 +64,64 @@ public static class ThemeManager
         }
     }
 
-    /// <summary>Rounded corners everywhere; Glass also gets a translucent frame with the Windows 11 acrylic backdrop.</summary>
+    public static void SetTransparency(int percent)
+    {
+        percent = Math.Clamp(percent, 0, 100);
+        if (percent == Transparency)
+            return;
+        Transparency = percent;
+        LoadPalette();
+        using var key = Registry.CurrentUser.CreateSubKey(RegistryPath);
+        key.SetValue(TransparencyValue, percent, RegistryValueKind.DWord);
+    }
+
+    private static void LoadPalette()
+    {
+        var palette = new ResourceDictionary { Source = new Uri($"pack://application:,,,/Themes/{Effective}.xaml") };
+        var opacity = 1 - MaxTransparency * Transparency / 100.0;
+        if (opacity < 1)
+        {
+            foreach (var key in SurfaceKeys)
+            {
+                if (palette[key] is Brush brush)
+                    palette[key] = Fade(brush, opacity);
+            }
+        }
+        Application.Current.Resources.MergedDictionaries[0] = palette;
+        ChartPalette.Refresh();
+        foreach (Window window in Application.Current.Windows)
+        {
+            if (window is MainWindow)
+                ApplyWindowEffects(window);
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Scales the alpha of every colour in a solid or gradient brush.</summary>
+    private static Brush Fade(Brush brush, double opacity)
+    {
+        static Color Scale(Color c, double factor) => Color.FromArgb((byte)Math.Round(c.A * factor), c.R, c.G, c.B);
+
+        Brush faded;
+        switch (brush)
+        {
+            case SolidColorBrush solid:
+                faded = new SolidColorBrush(Scale(solid.Color, opacity));
+                break;
+            case GradientBrush gradient:
+                var copy = gradient.Clone();
+                foreach (var stop in copy.GradientStops)
+                    stop.Color = Scale(stop.Color, opacity);
+                faded = copy;
+                break;
+            default:
+                return brush;
+        }
+        faded.Freeze();
+        return faded;
+    }
+
+    /// <summary>Rounded corners everywhere; Glass or any extra transparency also gets a see-through frame over the Windows 11 acrylic backdrop.</summary>
     public static void ApplyWindowEffects(Window window)
     {
         var handle = new WindowInteropHelper(window).Handle;
@@ -72,15 +131,19 @@ public static class ThemeManager
             return;
         }
 
-        var glass = Effective == AppTheme.Glass;
-        WindowChrome.SetWindowChrome(window, new WindowChrome
+        var glass = SeeThrough;
+        var frame = glass ? new Thickness(-1) : new Thickness(0);
+        if (WindowChrome.GetWindowChrome(window) is not { UseAeroCaptionButtons: false } chrome || chrome.GlassFrameThickness != frame)
         {
-            CaptionHeight = 56,
-            ResizeBorderThickness = new Thickness(6),
-            GlassFrameThickness = glass ? new Thickness(-1) : new Thickness(0),
-            CornerRadius = new CornerRadius(0),
-            UseAeroCaptionButtons = false,
-        });
+            WindowChrome.SetWindowChrome(window, new WindowChrome
+            {
+                CaptionHeight = 56,
+                ResizeBorderThickness = new Thickness(6),
+                GlassFrameThickness = frame,
+                CornerRadius = new CornerRadius(0),
+                UseAeroCaptionButtons = false,
+            });
+        }
         window.SetResourceReference(Control.BackgroundProperty, "BgBrush");
         if (HwndSource.FromHwnd(handle) is { CompositionTarget: { } target })
             target.BackgroundColor = glass ? Colors.Transparent : Colors.Black;
@@ -90,34 +153,9 @@ public static class ThemeManager
         SetWindowLongPtr(handle, GwlStyle, (nint)(glass ? style & ~WsSysMenu : style | WsSysMenu));
 
         SetAttribute(handle, DwmwaWindowCornerPreference, DwmwcpRound);
-        SetAttribute(handle, DwmwaUseImmersiveDarkMode, Effective == AppTheme.Light ? 0 : 1);
-
-        // Acrylic blur-behind with a near-transparent tint keeps the desktop clearly visible; the system
-        // backdrop types add a heavy fixed tint, so they are only the fallback where the accent API is unavailable.
-        var blurred = SetAccent(handle, glass ? AccentEnableAcrylicBlurBehind : AccentDisabled);
-        SetAttribute(handle, DwmwaSystemBackdropType, glass && !blurred ? DwmsbtTransientWindow : DwmsbtNone);
-    }
-
-    private static bool SetAccent(IntPtr handle, int state)
-    {
-        // GradientColor is AABBGGRR: a faint navy tint, mostly see-through.
-        var accent = new AccentPolicy { AccentState = state, AccentFlags = 2, GradientColor = 0x18201008 };
-        var size = Marshal.SizeOf<AccentPolicy>();
-        var pointer = Marshal.AllocHGlobal(size);
-        try
-        {
-            Marshal.StructureToPtr(accent, pointer, false);
-            var data = new WindowCompositionAttributeData { Attribute = WcaAccentPolicy, Data = pointer, Size = size };
-            return SetWindowCompositionAttribute(handle, ref data) != 0;
-        }
-        catch (EntryPointNotFoundException)
-        {
-            return false;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(pointer);
-        }
+        // See-through windows sit on acrylic: dark for the Dark theme, light (tinted by the palette) otherwise.
+        SetAttribute(handle, DwmwaUseImmersiveDarkMode, Effective == AppTheme.Dark ? 1 : 0);
+        SetAttribute(handle, DwmwaSystemBackdropType, glass ? DwmsbtTransientWindow : DwmsbtNone);
     }
 
     private static bool SystemUsesLightTheme()
@@ -135,35 +173,11 @@ public static class ThemeManager
 
     private const int GwlStyle = -16;
     private const long WsSysMenu = 0x00080000;
-    private const int WcaAccentPolicy = 19;
-    private const int AccentDisabled = 0;
-    private const int AccentEnableAcrylicBlurBehind = 4;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct AccentPolicy
-    {
-        public int AccentState;
-        public int AccentFlags;
-        public uint GradientColor;
-        public int AnimationId;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WindowCompositionAttributeData
-    {
-        public int Attribute;
-        public IntPtr Data;
-        public int Size;
-    }
-
     private static void SetAttribute(IntPtr handle, int attribute, int value) =>
         _ = DwmSetWindowAttribute(handle, attribute, ref value, sizeof(int));
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-
-    [DllImport("user32.dll")]
-    private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern nint GetWindowLongPtr(IntPtr hwnd, int index);

@@ -21,6 +21,8 @@ public partial class SettingsView : UserControl, IPage
         InitializeComponent();
         foreach (var button in ThemeButtons.Children.OfType<RadioButton>())
             button.IsChecked = (string)button.Tag == ThemeManager.Selected.ToString();
+        TransparencySlider.Value = ThemeManager.Transparency;
+        TransparencyText.Text = $"{ThemeManager.Transparency}%";
         AboutText.Text = $"NetMonitor {typeof(App).Assembly.GetName().Version?.ToString(3)} — open-source network monitor and firewall.\n" +
                          $".NET {Environment.Version}, UI memory: {Environment.WorkingSet / 1048576} MB";
     }
@@ -85,6 +87,16 @@ public partial class SettingsView : UserControl, IPage
     {
         if (IsLoaded && sender is RadioButton { Tag: string tag } && Enum.TryParse<AppTheme>(tag, out var theme))
             ThemeManager.Apply(theme);
+    }
+
+    private void Transparency_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TransparencyText is null)
+            return;
+        var percent = (int)Math.Round(e.NewValue);
+        TransparencyText.Text = $"{percent}%";
+        if (IsLoaded)
+            ThemeManager.SetTransparency(percent);
     }
 
     private void TestNotification_Click(object sender, RoutedEventArgs e)
