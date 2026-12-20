@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Controls;
 using NetMonitor.App.Infrastructure;
@@ -17,7 +18,7 @@ public partial class ThingsView : UserControl, IPage
     public void Activate()
     {
         if (!_loaded)
-            _ = LoadAsync(sweep: false);
+            _ = LoadAsync(sweep: true);
     }
 
     public void Deactivate()
@@ -38,9 +39,14 @@ public partial class ThingsView : UserControl, IPage
                     : response.Error;
                 return;
             }
+            var gateways = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up)
+                .SelectMany(n => n.GetIPProperties().GatewayAddresses)
+                .Select(g => g.Address.ToString())
+                .ToHashSet();
             var devices = (response.Devices ?? [])
                 .OrderBy(d => IPAddress.TryParse(d.Ip, out var ip) ? ip.GetAddressBytes().Aggregate(0L, (a, b) => a * 256 + b) : 0)
-                .Select(d => new DeviceRow(d.Ip, d.Mac, d.Name ?? "Unknown device"))
+                .Select(d => new DeviceRow(d.Ip, d.Mac, d.Name ?? FallbackName(d, gateways)))
                 .ToList();
             DevicesList.ItemsSource = devices;
             StatusText.Text = $"{devices.Count} device{(devices.Count == 1 ? "" : "s")}" + (sweep && devices.Count <= 1
@@ -52,6 +58,16 @@ public partial class ThingsView : UserControl, IPage
         {
             RefreshButton.IsEnabled = ScanButton.IsEnabled = true;
         }
+    }
+
+    private static string FallbackName(DeviceInfo device, HashSet<string> gateways)
+    {
+        if (gateways.Contains(device.Ip))
+            return "Router";
+        // Locally administered MACs are the randomised "private Wi-Fi addresses" phones and laptops use.
+        if (device.Mac.Length >= 2 && Convert.ToByte(device.Mac[..2], 16) is var first && (first & 0x02) != 0)
+            return "Device with a private Wi-Fi address (phone, tablet or laptop)";
+        return "Unknown device";
     }
 
     private void Refresh_Click(object sender, RoutedEventArgs e) => _ = LoadAsync(sweep: false);

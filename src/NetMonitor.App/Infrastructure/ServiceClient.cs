@@ -66,9 +66,16 @@ public sealed class ServiceClient : IDisposable
 
     private void Reset()
     {
-        _reader?.Dispose();
-        _writer?.Dispose();
-        _pipe?.Dispose();
+        // Disposing the writer flushes buffered text, which throws once the service has gone away.
+        static void Quietly(IDisposable? disposable)
+        {
+            try { disposable?.Dispose(); }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+        }
+
+        Quietly(_reader);
+        Quietly(_writer);
+        Quietly(_pipe);
         _reader = null;
         _writer = null;
         _pipe = null;

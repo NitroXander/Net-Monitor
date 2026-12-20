@@ -20,6 +20,10 @@ internal static unsafe partial class Native
     [LibraryImport("iphlpapi.dll")]
     public static partial uint GetIpNetTable(byte* table, ref uint size, [MarshalAs(UnmanagedType.Bool)] bool order);
 
+    /// <summary>Resolves an IPv4 address (network byte order) to a MAC with an ARP request; blocks up to a few seconds.</summary>
+    [LibraryImport("iphlpapi.dll")]
+    public static partial uint SendARP(uint destination, uint source, byte* mac, ref uint length);
+
     public static string? GetProcessPath(int pid)
     {
         var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
