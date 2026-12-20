@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
 
 namespace NetMonitor.App.Controls;
@@ -21,73 +20,6 @@ public static class WorldData
     public static Dictionary<string, CountryInfo> Countries => s_countries ??= LoadCountries();
 
     public static string CountryName(string code) => Countries.TryGetValue(code, out var c) ? c.Name : code;
-
-    private static CountryInfo? s_home;
-    private static bool s_homeResolved;
-
-    /// <summary>
-    /// Approximate own location: the country that owns the PC's time zone (region settings are often left on a
-    /// different country). Null when the zone can't be tied to a single known country.
-    /// </summary>
-    public static CountryInfo? Home
-    {
-        get
-        {
-            if (!s_homeResolved)
-            {
-                s_homeResolved = true;
-                try { s_home = ResolveHome(); }
-                catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
-            }
-            return s_home;
-        }
-    }
-
-    private static CountryInfo? ResolveHome()
-    {
-        if (!TimeZoneInfo.TryConvertWindowsIdToIanaId(TimeZoneInfo.Local.Id, out var zone))
-            return null;
-        CountryInfo? match = null;
-        foreach (var country in Countries.Values)
-        {
-            if (!ZonesOf(country.Code).Contains(zone))
-                continue;
-            if (match is not null)
-                return null;
-            match = country;
-        }
-        return match;
-    }
-
-    /// <summary>Canonical IANA zones of a country, from the ICU library that ships with Windows 10 1903+.</summary>
-    private static List<string> ZonesOf(string region)
-    {
-        const int canonicalZones = 1;
-        var zones = new List<string>();
-        var status = 0;
-        var enumeration = ucal_openTimeZoneIDEnumeration(canonicalZones, region, IntPtr.Zero, ref status);
-        if (enumeration == IntPtr.Zero || status > 0)
-            return zones;
-        try
-        {
-            while (uenum_next(enumeration, out var length, ref status) is var id && id != IntPtr.Zero && status <= 0)
-                zones.Add(Marshal.PtrToStringAnsi(id, length));
-        }
-        finally
-        {
-            uenum_close(enumeration);
-        }
-        return zones;
-    }
-
-    [DllImport("icu.dll", CharSet = CharSet.Ansi)]
-    private static extern IntPtr ucal_openTimeZoneIDEnumeration(int zoneType, string region, IntPtr rawOffset, ref int status);
-
-    [DllImport("icu.dll")]
-    private static extern IntPtr uenum_next(IntPtr enumeration, out int length, ref int status);
-
-    [DllImport("icu.dll")]
-    private static extern void uenum_close(IntPtr enumeration);
 
     private static List<Point[]> LoadRings()
     {

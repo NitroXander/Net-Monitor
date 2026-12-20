@@ -117,39 +117,28 @@
         </Setter>
     </Style>
 
+    <!-- Window buttons: coloured dots (Background) that reveal their glyph on hover -->
     <Style x:Key="ChromeButton" TargetType="Button">
-        <Setter Property="Foreground" Value="{DynamicResource SubTextBrush}" />
-        <Setter Property="Width" Value="46" />
+        <Setter Property="Width" Value="24" />
+        <Setter Property="Height" Value="32" />
+        <Setter Property="Foreground" Value="#B0000000" />
         <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
-        <Setter Property="FontSize" Value="10" />
+        <Setter Property="FontSize" Value="7" />
+        <Setter Property="FontWeight" Value="Bold" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="Transparent">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
+                    <Grid Background="Transparent">
+                        <Ellipse x:Name="Dot" Width="14" Height="14" Fill="{TemplateBinding Background}"
+                                 Stroke="#26000000" StrokeThickness="0.5" />
+                        <ContentPresenter x:Name="Glyph" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}" />
-                            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                            <Setter TargetName="Glyph" Property="Opacity" Value="1" />
                         </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <Style x:Key="CloseButton" TargetType="Button" BasedOn="{StaticResource ChromeButton}">
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="0,8,0,0">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#E81123" />
-                            <Setter Property="Foreground" Value="White" />
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Dot" Property="Opacity" Value="0.7" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

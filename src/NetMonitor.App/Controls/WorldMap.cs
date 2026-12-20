@@ -32,12 +32,28 @@ public sealed class WorldMap : FrameworkElement
     private Point? _mouse;
     private string? _selected;
 
+    private const double MaxZoom = 12;
+    private double _zoom = 1;
+    private Point _center = new(0.5, 0.5);
+    private Point? _dragStart;
+    private Point _dragCenter;
+    private bool _dragged;
+
     public event Action<string?>? CountryClicked;
 
     public WorldMap()
     {
-        Loaded += (_, _) => ThemeManager.Changed += InvalidateVisual;
-        Unloaded += (_, _) => ThemeManager.Changed -= InvalidateVisual;
+        ClipToBounds = true;
+        Loaded += (_, _) =>
+        {
+            ThemeManager.Changed += InvalidateVisual;
+            HomeLocation.Changed += InvalidateVisual;
+        };
+        Unloaded += (_, _) =>
+        {
+            ThemeManager.Changed -= InvalidateVisual;
+            HomeLocation.Changed -= InvalidateVisual;
+        };
     }
 
     public string? SelectedCountry
@@ -59,6 +75,21 @@ public sealed class WorldMap : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         _mouse = e.GetPosition(this);
+        if (_dragStart is { } start && IsMouseCaptured)
+        {
+            var delta = _mouse.Value - start;
+            if (!_dragged && delta.Length > 4)
+            {
+                _dragged = true;
+                Cursor = Cursors.SizeAll;
+            }
+            if (_dragged)
+            {
+                var view = ViewRect(RenderSize);
+                _center = new Point(_dragCenter.X - delta.X / view.Width, _dragCenter.Y - delta.Y / view.Height);
+                ClampCenter();
+            }
+        }
         InvalidateVisual();
     }
 
@@ -68,10 +99,64 @@ public sealed class WorldMap : FrameworkElement
         InvalidateVisual();
     }
 
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2)
+        {
+            _zoom = 1;
+            _center = new Point(0.5, 0.5);
+            _dragStart = null;
+            InvalidateVisual();
+            return;
+        }
+        _dragStart = e.GetPosition(this);
+        _dragCenter = _center;
+        _dragged = false;
+        CaptureMouse();
+    }
+
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
+        var wasDrag = _dragged;
+        _dragStart = null;
+        _dragged = false;
+        Cursor = null;
+        ReleaseMouseCapture();
+        if (wasDrag)
+            return;
         var hit = HitTest(e.GetPosition(this));
         CountryClicked?.Invoke(hit?.Bubble.Country.Code);
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        e.Handled = true;
+        var size = RenderSize;
+        var zoom = Math.Clamp(_zoom * Math.Pow(1.2, e.Delta / 120.0), 1, MaxZoom);
+        if (zoom == _zoom)
+            return;
+        // Keep the point under the cursor fixed while zooming.
+        var mouse = e.GetPosition(this);
+        var view = ViewRect(size);
+        var anchor = new Point((mouse.X - view.Left) / view.Width, (mouse.Y - view.Top) / view.Height);
+        _zoom = zoom;
+        var zoomed = BaseRect(size);
+        var width = zoomed.Width * zoom;
+        var height = zoomed.Height * zoom;
+        _center = new Point((size.Width / 2 - (mouse.X - anchor.X * width)) / width,
+                            (size.Height / 2 - (mouse.Y - anchor.Y * height)) / height);
+        ClampCenter();
+        InvalidateVisual();
+    }
+
+    /// <summary>Stops panning past the map edges; a dimension that fits on screen stays centred.</summary>
+    private void ClampCenter()
+    {
+        var view = ViewRect(RenderSize);
+        var halfX = RenderSize.Width / 2 / view.Width;
+        var halfY = RenderSize.Height / 2 / view.Height;
+        _center = new Point(halfX >= 0.5 ? 0.5 : Math.Clamp(_center.X, halfX, 1 - halfX),
+                            halfY >= 0.5 ? 0.5 : Math.Clamp(_center.Y, halfY, 1 - halfY));
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -82,7 +167,8 @@ public sealed class WorldMap : FrameworkElement
             return;
 
         var palette = ChartPalette.Current;
-        var map = MapRect(size);
+        ClampCenter();
+        var map = ViewRect(size);
         var transform = new MatrixTransform(map.Width, 0, 0, map.Height, map.Left, map.Top);
         transform.Freeze();
         dc.PushTransform(transform);
@@ -95,7 +181,7 @@ public sealed class WorldMap : FrameworkElement
 
         _placed.Clear();
         var max = Math.Max(1, _bubbles.Count == 0 ? 1 : _bubbles.Max(b => b.Total));
-        var maxRadius = Math.Clamp(map.Width / 28, 14, 34);
+        var maxRadius = Math.Clamp(BaseRect(size).Width / 28, 14, 34);
         foreach (var bubble in _bubbles.OrderByDescending(b => b.Total))
         {
             var center = Project(map, bubble.Country.Lat, bubble.Country.Lon);
@@ -104,14 +190,15 @@ public sealed class WorldMap : FrameworkElement
         }
 
         var hovered = _mouse is { } m ? HitTest(m) : null;
-        var home = Home is { } h ? Project(map, h.Lat, h.Lon) : (Point?)null;
+        var place = HomeLocation.Current;
+        var home = place is not null ? Project(map, place.Lat, place.Lon) : (Point?)null;
         if (home is { } from)
         {
             var focus = hovered?.Bubble.Country.Code ?? _selected;
             // Thin, faint lines first so the busiest and focused connections end up on top.
             foreach (var (bubble, center, _) in _placed.AsEnumerable().Reverse())
             {
-                if (bubble.Country.Code.Equals(Home!.Code, StringComparison.OrdinalIgnoreCase))
+                if (bubble.Country.Code.Equals(place!.CountryCode, StringComparison.OrdinalIgnoreCase))
                     continue;
                 var focused = focus is not null && bubble.Country.Code.Equals(focus, StringComparison.OrdinalIgnoreCase);
                 DrawArc(dc, from, center, BubbleColor(bubble, palette), Math.Sqrt(bubble.Total / (double)max), focus is null ? null : focused);
@@ -131,13 +218,15 @@ public sealed class WorldMap : FrameworkElement
         }
 
         if (home is { } you)
-            DrawHome(dc, you, palette);
+            DrawHome(dc, you, place!, palette);
 
-        if (hovered is { } hit)
+        var hint = Text(_zoom > 1 ? $"{_zoom:0.#}\u00D7  \u00B7  drag to move  \u00B7  double-click to reset" : "Scroll to zoom",
+            11, palette.SubText, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        dc.DrawText(hint, new Point(10, size.Height - hint.Height - 8));
+
+        if (hovered is { } hit && !_dragged)
             DrawTooltip(dc, hit.Bubble, hit.Center, hit.Radius, size, palette);
     }
-
-    private static CountryInfo? Home => WorldData.Home;
 
     private static Color BubbleColor(CountryBubble bubble, ChartPalette palette) =>
         Mix(palette.In, palette.Out, bubble.Total == 0 ? 0 : bubble.Out / (double)bubble.Total);
@@ -173,14 +262,15 @@ public sealed class WorldMap : FrameworkElement
         dc.DrawGeometry(null, pen, geometry);
     }
 
-    private void DrawHome(DrawingContext dc, Point at, ChartPalette palette)
+    private void DrawHome(DrawingContext dc, Point at, HomePlace place, ChartPalette palette)
     {
         var accent = palette.Accent is SolidColorBrush solid ? solid.Color : Colors.DodgerBlue;
         dc.DrawEllipse(Frozen(new SolidColorBrush(Color.FromArgb(0x26, accent.R, accent.G, accent.B))), null, at, 16, 16);
         dc.DrawEllipse(null, Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromArgb(0x50, accent.R, accent.G, accent.B))), 1)), at, 11, 11);
         dc.DrawEllipse(palette.Accent, Frozen(new Pen(Brushes.White, 2)), at, 6, 6);
-        var label = Text("You (approx.)", 12, palette.Accent, VisualTreeHelper.GetDpi(this).PixelsPerDip, BoldFont);
-        var ownBubble = _placed.FirstOrDefault(p => p.Bubble.Country.Code == Home?.Code).Radius;
+        var label = Text(place.City is { } city ? $"You \u00B7 {city} (approx.)" : "You (approx.)", 12, palette.Accent,
+            VisualTreeHelper.GetDpi(this).PixelsPerDip, BoldFont);
+        var ownBubble = _placed.FirstOrDefault(p => p.Bubble.Country.Code == place.CountryCode).Radius;
         var left = at.X + Math.Max(12, ownBubble + 6);
         dc.DrawRoundedRectangle(palette.Tip, null, new Rect(left - 6, at.Y - label.Height / 2 - 3, label.Width + 12, label.Height + 6), 8, 8);
         dc.DrawText(label, new Point(left, at.Y - label.Height / 2));
@@ -240,11 +330,21 @@ public sealed class WorldMap : FrameworkElement
             dc.DrawText(more, new Point(left + pad, y));
     }
 
-    private static Rect MapRect(Size size)
+    /// <summary>The whole map fitted into the control.</summary>
+    private static Rect BaseRect(Size size)
     {
         var width = Math.Min(size.Width, size.Height * AspectRatio);
         var height = width / AspectRatio;
         return new Rect((size.Width - width) / 2, (size.Height - height) / 2, width, height);
+    }
+
+    /// <summary>The map after zoom and pan; <see cref="_center"/> is the map point (0..1) shown in the middle.</summary>
+    private Rect ViewRect(Size size)
+    {
+        var fitted = BaseRect(size);
+        var width = fitted.Width * _zoom;
+        var height = fitted.Height * _zoom;
+        return new Rect(size.Width / 2 - _center.X * width, size.Height / 2 - _center.Y * height, width, height);
     }
 
     private static Point Project(Rect map, double lat, double lon) =>

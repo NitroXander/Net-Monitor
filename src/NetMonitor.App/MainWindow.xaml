@@ -44,12 +44,13 @@
                              WindowChrome.IsHitTestVisibleInChrome="True" Checked="Nav_Checked" />
             </StackPanel>
 
-            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Height="32">
-                <Button Style="{StaticResource ChromeButton}" Content="&#xE921;" Click="Minimize_Click"
+            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Height="32"
+                        Margin="0,6,10,0">
+                <Button Style="{StaticResource ChromeButton}" Background="#0A84FF" Content="&#xE921;" Click="Minimize_Click"
                         WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Minimize" />
-                <Button x:Name="MaximizeButton" Style="{StaticResource ChromeButton}" Content="&#xE922;" Click="Maximize_Click"
+                <Button x:Name="MaximizeButton" Style="{StaticResource ChromeButton}" Background="#30D158" Content="&#xE922;" Click="Maximize_Click"
                         WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Maximize" />
-                <Button Style="{StaticResource CloseButton}" Content="&#xE8BB;" Click="Close_Click"
+                <Button Style="{StaticResource ChromeButton}" Background="#FF453A" Content="&#xE8BB;" Click="Close_Click"
                         WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Close to tray" />
             </StackPanel>
         </Grid>

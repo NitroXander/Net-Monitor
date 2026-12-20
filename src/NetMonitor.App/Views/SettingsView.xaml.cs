@@ -21,6 +21,7 @@ public partial class SettingsView : UserControl, IPage
         InitializeComponent();
         foreach (var button in ThemeButtons.Children.OfType<RadioButton>())
             button.IsChecked = (string)button.Tag == ThemeManager.Selected.ToString();
+        ShowLocation.IsChecked = HomeLocation.Enabled;
         TransparencySlider.Value = ThemeManager.Transparency;
         TransparencyText.Text = $"{ThemeManager.Transparency}%";
         AboutText.Text = $"NetMonitor {typeof(App).Assembly.GetName().Version?.ToString(3)} — open-source network monitor and firewall.\n" +
@@ -73,6 +74,9 @@ public partial class SettingsView : UserControl, IPage
     private void ServiceSetting_Changed(object sender, RoutedEventArgs e) => _ = SaveServiceSettingsAsync();
 
     private void Retention_SelectionChanged(object sender, SelectionChangedEventArgs e) => _ = SaveServiceSettingsAsync();
+
+    private void ShowLocation_Click(object sender, RoutedEventArgs e) =>
+        HomeLocation.SetEnabled(ShowLocation.IsChecked == true);
 
     private void StartWithWindows_Click(object sender, RoutedEventArgs e)
     {

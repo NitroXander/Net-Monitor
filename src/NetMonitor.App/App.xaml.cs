@@ -37,6 +37,7 @@ public partial class App : Application
         }
 
         ThemeManager.Load();
+        HomeLocation.Start();
         ThreadPool.RegisterWaitForSingleObject(_showSignal,
             (_, _) => Dispatcher.BeginInvoke(ShowMainWindow), null, Timeout.Infinite, executeOnlyOnce: false);
 

@@ -31,6 +31,9 @@
                 <StackPanel>
                     <TextBlock Text="General" FontWeight="SemiBold" Margin="0,0,0,6" />
                     <CheckBox x:Name="StartWithWindows" Content="Start NetMonitor in the tray when I sign in to Windows" Click="StartWithWindows_Click" />
+                    <CheckBox x:Name="ShowLocation" Content="Show my approximate location on the map" Margin="0,8,0,0" Click="ShowLocation_Click" />
+                    <TextBlock Text="Looks up your public IP address with ipwho.is (or ipapi.co) every few hours. Nothing else is sent."
+                               Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="22,2,0,0" />
                 </StackPanel>
             </Border>
 
