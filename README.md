@@ -1,0 +1,317 @@
+<div align="center">
+
+# NetMonitor
+
+**An open-source, lightweight network monitor and firewall for Windows — inspired by GlassWire.**
+
+See which apps use your network, where they connect in the world, and block them with one click.
+Built to stay small: a native background service plus a tray UI that frees its memory when you close it.
+
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows)
+![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet)
+![UI](https://img.shields.io/badge/UI-WPF-5C2D91)
+![Status](https://img.shields.io/badge/status-early%20development-orange)
+
+</div>
+
+---
+
+## Contents
+
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Build it yourself](#build-it-yourself)
+  - [1. Get the code](#1-get-the-code)
+  - [2. Build](#2-build)
+  - [3. Run it from the build output](#3-run-it-from-the-build-output)
+  - [4. Make a release package](#4-make-a-release-package)
+  - [5. Optional: native (AOT) service](#5-optional-native-aot-service)
+- [Installing and uninstalling](#installing-and-uninstalling)
+- [Service command line](#service-command-line)
+- [Project layout](#project-layout)
+- [Where data is stored](#where-data-is-stored)
+- [Privacy](#privacy)
+- [Performance](#performance)
+- [Troubleshooting](#troubleshooting)
+- [Roadmap](#roadmap)
+- [Credits and data sources](#credits-and-data-sources)
+- [License](#license)
+
+---
+
+## Features
+
+| Tab | What it does |
+| --- | --- |
+| **Graph** | Live incoming/outgoing traffic chart (5 min, 3 h, 24 h, week) with smooth GlassWire-style curves. App bubbles mark when an app starts using the network. **Apps** mode shows per-app usage; **Map** mode shows which countries your apps talk to. |
+| **Firewall** | Every app that has used the network, with live usage and a one-click **Allow / Blocked** toggle (Windows Firewall rules, inbound and outbound). |
+| **Usage** | Totals for today, 7 days and 30 days, broken down by app and by remote host. |
+| **Things** | Devices on your local network (ARP table, optional ping sweep), with names where available. |
+| **Alerts** | History of events such as "app accessed the network for the first time". |
+| **Settings** | Start with Windows, alerts, history retention, themes, service install/uninstall. |
+
+Also:
+
+- **Themes** — System, Dark, Light and **Liquid glass** (Windows 11 acrylic backdrop).
+- **Custom notifications** — stacked toasts with the app's icon that slide in and fade out slowly.
+- **Tray icon** — closing the window keeps monitoring in the background and releases UI memory.
+- **Offline GeoIP** — country lookups use a local database; no IP address leaves your PC.
+
+## How it works
+
+NetMonitor is split into two processes so that monitoring never depends on the window being open:
+
+```mermaid
+flowchart LR
+    subgraph Kernel["Windows kernel"]
+        ETW["ETW TCP/IP + UDP events"]
+    end
+    subgraph Service["NetMonitor.Service (Windows service, runs as SYSTEM)"]
+        Capture["Kernel trace session"] --> Agg["Per-app / per-host aggregator"]
+        Agg --> Ring["5-minute live ring"]
+        Agg --> DB[("SQLite usage history")]
+        Geo["GeoIP (DB-IP Lite)"] --> DB
+        FW["Windows Firewall (COM)"]
+        Pipe["Named pipe server"]
+    end
+    subgraph UI["NetMonitor (WPF tray app, runs as you)"]
+        Views["Graph · Firewall · Usage · Things · Alerts · Settings"]
+    end
+    ETW --> Capture
+    Ring --> Pipe
+    DB --> Pipe
+    Pipe <-->|"JSON over \\.\pipe\NetMonitor.Service.v1"| Views
+    Views -->|"block / unblock"| Pipe --> FW
+```
+
+- **Capture** — a private kernel ETW "system logger" session (TCP/IP and UDP events) reports bytes sent and received per process and remote address. No packet capture driver is installed and packet contents are never read.
+- **Storage** — traffic is rolled up per minute, per app, per remote host into SQLite (WAL mode). Old data is pruned according to the retention setting.
+- **IPC** — the UI talks to the service over a local named pipe using line-delimited JSON (source-generated serializers, so the service can be compiled with NativeAOT).
+- **Firewall** — blocking adds a pair of Windows Firewall rules named `NetMonitor Block (out|in) - <path>` through the `INetFwPolicy2` COM API. On start-up the service reconciles its "blocked" flags with the rules that actually exist.
+
+## Requirements
+
+**To run**
+
+- Windows 10 (1809+) or Windows 11, x64
+- Administrator rights once, to install the service
+- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) for the UI (not needed if you publish self-contained)
+
+**To build**
+
+| Tool | Needed for | Notes |
+| --- | --- | --- |
+| [.NET SDK 10](https://dotnet.microsoft.com/download) or newer | Everything | Newer SDKs (for example 11) can build the `net10.0` projects. Check with `dotnet --list-sdks`. |
+| Git | Getting the code | Or download the ZIP from GitHub. |
+| Visual Studio Build Tools — **C++** components | Only the optional [native service build](#5-optional-native-aot-service) | Not needed for normal builds. |
+| PowerShell 5.1+ | Only regenerating map assets | `tools/build-map-assets.ps1`; the generated files are already committed. |
+
+Any editor works. Visual Studio 2022/2026, Rider and VS Code with C# Dev Kit can all open `NetMonitor.slnx`.
+
+## Build it yourself
+
+### 1. Get the code
+
+```powershell
+git clone https://github.com/NitroXander/Net-Monitor.git
+cd Net-Monitor
+```
+
+### 2. Build
+
+```powershell
+dotnet build NetMonitor.slnx -c Release
+```
+
+This builds three projects:
+
+| Project | Output |
+| --- | --- |
+| `NetMonitor.Core` | Shared protocol models (library) |
+| `NetMonitor.Service` | `src/NetMonitor.Service/bin/Release/net10.0-windows/NetMonitor.Service.exe` |
+| `NetMonitor.App` | `src/NetMonitor.App/bin/Release/net10.0-windows/NetMonitor.exe` |
+
+### 3. Run it from the build output
+
+The capture needs administrator rights, so the service runs elevated while the UI runs normally.
+
+**Option A — quick test (console mode, nothing installed):**
+
+```powershell
+# Terminal 1 (run as Administrator): the service, logging to the console. Ctrl+C to stop.
+.\src\NetMonitor.Service\bin\Release\net10.0-windows\NetMonitor.Service.exe --console
+
+# Terminal 2 (normal): the UI
+.\src\NetMonitor.App\bin\Release\net10.0-windows\NetMonitor.exe
+```
+
+**Option B — from the UI:** start `NetMonitor.exe`. If the service isn't running, a banner offers
+**Install service** or **Run once (console)**. Both ask for administrator permission. In a development
+build, the UI finds the service in its sibling `bin` folder automatically.
+
+### 4. Make a release package
+
+Publish both apps into **one folder** — the UI looks for `NetMonitor.Service.exe` next to itself.
+
+```powershell
+# Service (uses NativeAOT by default; see step 5. Without the C++ tools, add -p:PublishAot=false)
+dotnet publish src/NetMonitor.Service -c Release -r win-x64 -p:PublishAot=false -o publish
+
+# UI (framework-dependent: needs the .NET 10 Desktop Runtime on the target PC)
+dotnet publish src/NetMonitor.App -c Release -r win-x64 --self-contained false -o publish
+```
+
+Want a package that runs without installing .NET? Publish the UI self-contained instead (larger, about 150 MB):
+
+```powershell
+dotnet publish src/NetMonitor.App -c Release -r win-x64 --self-contained true -o publish
+```
+
+The `publish` folder is your app: copy it anywhere (for example `C:\Program Files\NetMonitor`),
+run `NetMonitor.exe`, and click **Install service**.
+
+> **Tip:** install the service from its final location. The Windows service points at the exe path
+> you installed it from, so moving the folder later means uninstalling and installing again.
+
+### 5. Optional: native (AOT) service
+
+The service is written to be NativeAOT-compatible: it compiles to a single native exe that starts
+instantly and uses less memory. This needs the Microsoft C++ linker.
+
+**Install the C++ tools** with the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+(or Visual Studio). Either pick the **Desktop development with C++** workload, or choose
+**Individual components**:
+
+- **MSVC v143 (or newer) – VS C++ x64/x86 build tools (Latest)**
+- **Windows 11 SDK** (any recent version, for example 10.0.26100)
+
+That's all NativeAOT needs. ARM64 builds also need the **MSVC … ARM64/ARM64EC build tools** component.
+
+Then publish without the `-p:PublishAot=false` switch:
+
+```powershell
+dotnet publish src/NetMonitor.Service -c Release -r win-x64 -o publish
+```
+
+If you see `Platform linker not found`, the C++ components are missing. Re-run the installer, or
+open a **Developer PowerShell for VS** and publish from there.
+
+## Installing and uninstalling
+
+- **Install** — *Settings → Monitoring service → Install / restart service*, or run
+  `NetMonitor.Service.exe --install` as administrator. This registers a `NetMonitor` service
+  (automatic start, restarts on failure) and starts it.
+- **Start with Windows** — *Settings → General* adds the tray app to your sign-in (per user, `HKCU\...\Run`).
+- **Uninstall** — *Settings → Uninstall service*, or `NetMonitor.Service.exe --uninstall` as administrator.
+  Then delete the app folder and, if you want, the data folder (below).
+  Blocked apps are unblocked by removing the rules: in an administrator PowerShell,
+  `Get-NetFirewallRule -DisplayName "NetMonitor Block*" | Remove-NetFirewallRule`.
+
+## Service command line
+
+| Command | Description |
+| --- | --- |
+| *(none)* | Runs as a Windows service when started by the Service Control Manager; otherwise falls back to console mode. |
+| `--install` | Installs and starts the `NetMonitor` service. |
+| `--uninstall` | Stops and removes the service. |
+| `--console` | Runs in the foreground with console logging (administrator). |
+| `--loadtest [seconds rate hosts]` | Synthetic load test against a throw-away database; reports memory every 5 s. No capture or admin needed. |
+| `--selftest-firewall` | Blocks and unblocks a copy of `PING.EXE` to verify firewall integration (administrator). |
+
+## Project layout
+
+```text
+Net-Monitor/
+├─ NetMonitor.slnx
+├─ src/
+│  ├─ NetMonitor.Core/          Shared IPC protocol (requests, responses, models) + formatting helpers
+│  ├─ NetMonitor.Service/       Background service (NativeAOT-compatible)
+│  │  ├─ Capture/               Kernel ETW session, event parsing, traffic aggregator
+│  │  ├─ Monitoring/            Monitor engine, process and reverse-DNS resolvers
+│  │  ├─ Storage/               SQLite schema and queries
+│  │  ├─ Geo/                   Offline GeoIP (DB-IP Lite) download and lookups
+│  │  ├─ Firewall/              Windows Firewall COM interop
+│  │  ├─ Devices/               Local network (ARP) scanner
+│  │  └─ Ipc/                   Named pipe server
+│  └─ NetMonitor.App/           WPF tray UI
+│     ├─ Controls/              Custom-drawn TrafficGraph and WorldMap
+│     ├─ Views/                 Graph, Firewall, Usage, Things, Alerts, Settings
+│     ├─ Infrastructure/        Service client, live store, tray, toasts, theme manager
+│     ├─ Themes/                Dark, Light and Glass colour palettes
+│     └─ Assets/                World outlines and country label points
+└─ tools/
+   └─ build-map-assets.ps1      Regenerates Assets/ from Natural Earth data
+```
+
+## Where data is stored
+
+| What | Location |
+| --- | --- |
+| Usage history, apps, alerts, settings | `%ProgramData%\NetMonitor\netmonitor.db` |
+| GeoIP database (after you opt in) | `%ProgramData%\NetMonitor\geo.db` |
+| Service log (rotated at 1 MB) | `%ProgramData%\NetMonitor\service.log` |
+| UI theme choice | `HKCU\Software\NetMonitor` |
+
+*Settings → History → Open data folder* takes you there.
+
+## Privacy
+
+- Everything stays on your PC. There is no account, telemetry or cloud service.
+- Only connection metadata is recorded (app, remote IP, byte counts per minute), never packet contents.
+- The only download is the optional GeoIP database from `download.db-ip.com`, which you start yourself
+  from the Map tab. It refreshes monthly. Lookups happen locally.
+- Reverse DNS lookups for remote hosts go through your normal DNS resolver.
+
+## Performance
+
+Memory is a design goal (target: under 150 MB in total under heavy use). Measured on a development build:
+
+| Scenario | Memory (private working set) |
+| --- | --- |
+| Service, normal use | ~10 MB |
+| Service, load test: 200,000 events/s for 60 s | 33–40 MB, stable |
+| UI, window open | ~64 MB |
+| UI, closed to tray | ~7 MB |
+
+How: a fixed-size live ring instead of unbounded history in memory, per-minute rollups flushed to SQLite
+every 15 s, workstation non-concurrent GC with `GCConserveMemory`, a 64 MB heap limit on the service,
+custom-drawn charts with frozen geometry, and the UI freeing its window and caches when closed.
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| Banner says the service isn't running | Install it from the banner or *Settings*, or run `NetMonitor.Service.exe --console` as administrator. |
+| "Network capture is unavailable" | The service must run elevated or as SYSTEM. The exact error is shown in the banner and in `service.log`. |
+| `NETSDK1045: The current .NET SDK does not support targeting .NET 10.0` | Install the .NET 10 SDK (or newer) and check `dotnet --list-sdks`. |
+| `Platform linker not found` when publishing | Install the C++ components listed in [step 5](#5-optional-native-aot-service), or add `-p:PublishAot=false`. |
+| Build fails because files are locked | A running copy of NetMonitor or its service is holding the output folder. Close or stop it, or build with `-o <another folder>`. |
+| Things tab only shows the router | Other devices may be asleep, or the router isolates Wi-Fi clients (common on guest and mesh networks). |
+| An app stays blocked after uninstalling | Remove the rules: `Get-NetFirewallRule -DisplayName "NetMonitor Block*" \| Remove-NetFirewallRule` (administrator). |
+
+Details of any failed request are written to `service.log`.
+
+## Roadmap
+
+- Real domain names for connections (DNS client ETW)
+- "Ask to connect" / lockdown mode for new apps
+- Alerts for uploads while you're away, per-app traffic baselines
+- Watch for new start-up entries and hosts file changes
+- Data usage limits and alerts
+- Signed installer
+
+Ideas and pull requests are welcome.
+
+## Credits and data sources
+
+- **IP geolocation by [DB-IP](https://db-ip.com)** — *IP to Country Lite* database, licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Downloaded on demand; not bundled.
+- **Map data from [Natural Earth](https://www.naturalearthdata.com)** — public domain.
+- **[Microsoft.Data.Sqlite](https://learn.microsoft.com/dotnet/standard/data/sqlite/)** — MIT.
+- UI and feature set inspired by [GlassWire](https://www.glasswire.com). NetMonitor is an independent
+  project and is not affiliated with GlassWire.
+
+## License
+
+No license has been chosen yet. Until one is added, all rights are reserved by the author.
