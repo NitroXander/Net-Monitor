@@ -47,7 +47,7 @@ Built to stay small: a native background service plus a tray UI that frees its m
 | **Graph** | Live incoming/outgoing traffic chart (5 min, 3 h, 24 h, week) with smooth GlassWire-style curves. App bubbles mark when an app starts using the network. **Apps** mode shows per-app usage; **Map** mode shows which countries your apps talk to, with curved connection lines from your location (from your public IP). Scroll to zoom, drag to pan, double-click to reset. |
 | **Firewall** | Every app that has used the network, with live usage and a one-click **Allow / Blocked** toggle (Windows Firewall rules, inbound and outbound). |
 | **Usage** | Totals for today, 7 days and 30 days, broken down by app and by remote host. |
-| **Things** | Devices on your local network (ARP table, optional ping sweep), with names where available. |
+| **Things** | Devices on your local network, found with an ARP sweep (catches phones that ignore ping or sleep in Wi-Fi power save), with names where available. Devices seen in the last 15 minutes stay listed. |
 | **Alerts** | History of events such as "app accessed the network for the first time". |
 | **Settings** | Theme, window transparency, start with Windows, map location, alerts (with a test notification), history retention, service install/uninstall. |
 
