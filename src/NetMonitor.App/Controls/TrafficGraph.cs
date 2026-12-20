@@ -20,7 +20,7 @@ public sealed record GraphMarker(double Time, string Name, string? Path);
 public sealed class TrafficGraph : FrameworkElement
 {
     private const double PadLeft = 70, PadRight = 14, PadTop = 18, PadBottom = 28;
-    private const double MinPointSpacing = 5;
+    private const double MinPointSpacing = 10;
     private const double MarkerRadius = 12, MarkerSpacing = 28;
     private static readonly double[] NiceSteps = [1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 64, 80, 100, 128, 200, 256, 400, 500, 512, 800, 1000, 1024];
     private static readonly Typeface Font = new("Segoe UI");

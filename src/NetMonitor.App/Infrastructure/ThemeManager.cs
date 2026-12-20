@@ -85,9 +85,39 @@ public static class ThemeManager
         if (HwndSource.FromHwnd(handle) is { CompositionTarget: { } target })
             target.BackgroundColor = glass ? Colors.Transparent : Colors.Black;
 
+        // With the frame extended into the client area, DWM would draw its own caption buttons under ours.
+        var style = (long)GetWindowLongPtr(handle, GwlStyle);
+        SetWindowLongPtr(handle, GwlStyle, (nint)(glass ? style & ~WsSysMenu : style | WsSysMenu));
+
         SetAttribute(handle, DwmwaWindowCornerPreference, DwmwcpRound);
         SetAttribute(handle, DwmwaUseImmersiveDarkMode, Effective == AppTheme.Light ? 0 : 1);
-        SetAttribute(handle, DwmwaSystemBackdropType, glass ? DwmsbtTransientWindow : DwmsbtNone);
+
+        // Acrylic blur-behind with a near-transparent tint keeps the desktop clearly visible; the system
+        // backdrop types add a heavy fixed tint, so they are only the fallback where the accent API is unavailable.
+        var blurred = SetAccent(handle, glass ? AccentEnableAcrylicBlurBehind : AccentDisabled);
+        SetAttribute(handle, DwmwaSystemBackdropType, glass && !blurred ? DwmsbtTransientWindow : DwmsbtNone);
+    }
+
+    private static bool SetAccent(IntPtr handle, int state)
+    {
+        // GradientColor is AABBGGRR: a faint navy tint, mostly see-through.
+        var accent = new AccentPolicy { AccentState = state, AccentFlags = 2, GradientColor = 0x18201008 };
+        var size = Marshal.SizeOf<AccentPolicy>();
+        var pointer = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(accent, pointer, false);
+            var data = new WindowCompositionAttributeData { Attribute = WcaAccentPolicy, Data = pointer, Size = size };
+            return SetWindowCompositionAttribute(handle, ref data) != 0;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(pointer);
+        }
     }
 
     private static bool SystemUsesLightTheme()
@@ -103,11 +133,43 @@ public static class ThemeManager
     private const int DwmsbtNone = 1;
     private const int DwmsbtTransientWindow = 3;
 
+    private const int GwlStyle = -16;
+    private const long WsSysMenu = 0x00080000;
+    private const int WcaAccentPolicy = 19;
+    private const int AccentDisabled = 0;
+    private const int AccentEnableAcrylicBlurBehind = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AccentPolicy
+    {
+        public int AccentState;
+        public int AccentFlags;
+        public uint GradientColor;
+        public int AnimationId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowCompositionAttributeData
+    {
+        public int Attribute;
+        public IntPtr Data;
+        public int Size;
+    }
+
     private static void SetAttribute(IntPtr handle, int attribute, int value) =>
         _ = DwmSetWindowAttribute(handle, attribute, ref value, sizeof(int));
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(IntPtr hwnd, int index, nint value);
 }
 
 /// <summary>Frozen brushes and pens for the custom-drawn controls, rebuilt from the active palette.</summary>

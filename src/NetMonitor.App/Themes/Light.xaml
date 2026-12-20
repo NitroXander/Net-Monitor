@@ -2,6 +2,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <SolidColorBrush x:Key="BgBrush" Color="#F1F3F8" />
     <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="TitleBarBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="Panel2Brush" Color="#ECEFF5" />
     <SolidColorBrush x:Key="LineBrush" Color="#D9DEE8" />
     <SolidColorBrush x:Key="CardBorderBrush" Color="#E3E7EF" />

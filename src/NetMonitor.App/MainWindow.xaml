@@ -17,7 +17,7 @@
         </Grid.RowDefinitions>
 
         <!-- Title bar + navigation -->
-        <Grid Background="{DynamicResource PanelBrush}">
+        <Grid Background="{DynamicResource TitleBarBrush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="220" />
                 <ColumnDefinition Width="*" />
