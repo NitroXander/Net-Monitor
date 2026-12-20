@@ -8,24 +8,24 @@ using Microsoft.Win32;
 
 namespace NetMonitor.App.Infrastructure;
 
-public enum AppTheme { System, Dark, Light, Glass }
+public enum AppTheme { System, Dark, Light }
 
-/// <summary>Swaps the colour palette at runtime and applies matching window effects (rounded corners, acrylic for Glass).</summary>
+/// <summary>Swaps the colour palette at runtime and applies matching window effects (rounded corners, acrylic for Light, whole-window transparency).</summary>
 public static class ThemeManager
 {
     private const string RegistryPath = @"Software\NetMonitor";
     private const string RegistryValue = "Theme";
     private const string TransparencyValue = "Transparency";
-    private const double MaxTransparency = 0.85;
-    private static readonly string[] SurfaceKeys = ["BgBrush", "TitleBarBrush", "PanelBrush"];
+    // A window restored fully invisible could not be found again, so startup caps the saved value.
+    private const int MaxStartupTransparency = 90;
 
     public static AppTheme Selected { get; private set; } = AppTheme.Dark;
     public static AppTheme Effective { get; private set; } = AppTheme.Dark;
 
-    /// <summary>Extra window transparency in percent (0 = the theme as designed).</summary>
+    /// <summary>Whole-window transparency in percent (0 = opaque, 100 = fully see-through).</summary>
     public static int Transparency { get; private set; }
 
-    private static bool SeeThrough => Effective == AppTheme.Glass || Transparency > 0;
+    private static bool SeeThrough => Effective == AppTheme.Light;
 
     /// <summary>Raised after the palette changed so custom-drawn controls can re-render.</summary>
     public static event Action? Changed;
@@ -34,10 +34,13 @@ public static class ThemeManager
     {
         using (var key = Registry.CurrentUser.OpenSubKey(RegistryPath))
         {
-            if (Enum.TryParse<AppTheme>(key?.GetValue(RegistryValue) as string, out var saved))
+            var savedTheme = key?.GetValue(RegistryValue) as string;
+            if (savedTheme == "Glass")
+                Selected = AppTheme.Light;
+            else if (Enum.TryParse<AppTheme>(savedTheme, out var saved) && Enum.IsDefined(saved))
                 Selected = saved;
             if (key?.GetValue(TransparencyValue) is int transparency)
-                Transparency = Math.Clamp(transparency, 0, 100);
+                Transparency = Math.Clamp(transparency, 0, MaxStartupTransparency);
         }
         Apply(Selected, save: false);
         SystemEvents.UserPreferenceChanged += (_, e) =>
@@ -70,7 +73,11 @@ public static class ThemeManager
         if (percent == Transparency)
             return;
         Transparency = percent;
-        LoadPalette();
+        foreach (Window window in Application.Current.Windows)
+        {
+            if (window is MainWindow)
+                ApplyWindowEffects(window);
+        }
         using var key = Registry.CurrentUser.CreateSubKey(RegistryPath);
         key.SetValue(TransparencyValue, percent, RegistryValueKind.DWord);
     }
@@ -78,15 +85,6 @@ public static class ThemeManager
     private static void LoadPalette()
     {
         var palette = new ResourceDictionary { Source = new Uri($"pack://application:,,,/Themes/{Effective}.xaml") };
-        var opacity = 1 - MaxTransparency * Transparency / 100.0;
-        if (opacity < 1)
-        {
-            foreach (var key in SurfaceKeys)
-            {
-                if (palette[key] is Brush brush)
-                    palette[key] = Fade(brush, opacity);
-            }
-        }
         Application.Current.Resources.MergedDictionaries[0] = palette;
         ChartPalette.Refresh();
         foreach (Window window in Application.Current.Windows)
@@ -97,31 +95,10 @@ public static class ThemeManager
         Changed?.Invoke();
     }
 
-    /// <summary>Scales the alpha of every colour in a solid or gradient brush.</summary>
-    private static Brush Fade(Brush brush, double opacity)
-    {
-        static Color Scale(Color c, double factor) => Color.FromArgb((byte)Math.Round(c.A * factor), c.R, c.G, c.B);
-
-        Brush faded;
-        switch (brush)
-        {
-            case SolidColorBrush solid:
-                faded = new SolidColorBrush(Scale(solid.Color, opacity));
-                break;
-            case GradientBrush gradient:
-                var copy = gradient.Clone();
-                foreach (var stop in copy.GradientStops)
-                    stop.Color = Scale(stop.Color, opacity);
-                faded = copy;
-                break;
-            default:
-                return brush;
-        }
-        faded.Freeze();
-        return faded;
-    }
-
-    /// <summary>Rounded corners everywhere; Glass or any extra transparency also gets a see-through frame over the Windows 11 acrylic backdrop.</summary>
+    /// <summary>
+    /// Rounded corners everywhere. The Light theme sits on the Windows 11 acrylic backdrop; any transparency fades the
+    /// whole window (background, text and controls) over an unblurred frame so the apps behind show through.
+    /// </summary>
     public static void ApplyWindowEffects(Window window)
     {
         var handle = new WindowInteropHelper(window).Handle;
@@ -131,7 +108,7 @@ public static class ThemeManager
             return;
         }
 
-        var glass = SeeThrough;
+        var glass = SeeThrough || Transparency > 0;
         var frame = glass ? new Thickness(-1) : new Thickness(0);
         if (WindowChrome.GetWindowChrome(window) is not { UseAeroCaptionButtons: false } chrome || chrome.GlassFrameThickness != frame)
         {
@@ -155,7 +132,17 @@ public static class ThemeManager
         SetAttribute(handle, DwmwaWindowCornerPreference, DwmwcpRound);
         // See-through windows sit on acrylic: dark for the Dark theme, light (tinted by the palette) otherwise.
         SetAttribute(handle, DwmwaUseImmersiveDarkMode, Effective == AppTheme.Dark ? 1 : 0);
-        SetAttribute(handle, DwmwaSystemBackdropType, glass ? DwmsbtTransientWindow : DwmsbtNone);
+        SetAttribute(handle, DwmwaSystemBackdropType, SeeThrough && Transparency == 0 ? DwmsbtTransientWindow : DwmsbtNone);
+        // Blur-behind with an empty region makes DWM honour the window's alpha without blurring or filling the frame.
+        var region = Transparency > 0 ? CreateRectRgn(0, 0, -1, -1) : IntPtr.Zero;
+        var blur = new DwmBlurBehind { Flags = DwmBbEnable | DwmBbBlurRegion, Enable = Transparency > 0, Region = region };
+        _ = DwmEnableBlurBehindWindow(handle, ref blur);
+        if (region != IntPtr.Zero)
+            DeleteObject(region);
+        if (VisualTreeHelper.GetChildrenCount(window) > 0 && VisualTreeHelper.GetChild(window, 0) is UIElement root)
+            root.Opacity = 1 - Transparency / 100.0;
+        else
+            window.ContentRendered += (_, _) => ApplyWindowEffects(window);
     }
 
     private static bool SystemUsesLightTheme()
@@ -176,6 +163,27 @@ public static class ThemeManager
     private static void SetAttribute(IntPtr handle, int attribute, int value) =>
         _ = DwmSetWindowAttribute(handle, attribute, ref value, sizeof(int));
 
+    private const int DwmBbEnable = 0x1;
+    private const int DwmBbBlurRegion = 0x2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DwmBlurBehind
+    {
+        public int Flags;
+        public bool Enable;
+        public IntPtr Region;
+        public bool TransitionOnMaximized;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmEnableBlurBehindWindow(IntPtr hwnd, ref DwmBlurBehind blurBehind);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr handle);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
@@ -183,8 +191,7 @@ public static class ThemeManager
     private static extern nint GetWindowLongPtr(IntPtr hwnd, int index);
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern nint SetWindowLongPtr(IntPtr hwnd, int index, nint value);
-}
+    private static extern nint SetWindowLongPtr(IntPtr hwnd, int index, nint value);}
 
 /// <summary>Frozen brushes and pens for the custom-drawn controls, rebuilt from the active palette.</summary>
 public sealed class ChartPalette

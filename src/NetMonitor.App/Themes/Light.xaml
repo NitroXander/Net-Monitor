@@ -1,28 +1,43 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <SolidColorBrush x:Key="BgBrush" Color="#F1F3F8" />
-    <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="TitleBarBrush" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="Panel2Brush" Color="#ECEFF5" />
-    <SolidColorBrush x:Key="LineBrush" Color="#D9DEE8" />
-    <SolidColorBrush x:Key="CardBorderBrush" Color="#E3E7EF" />
-    <SolidColorBrush x:Key="TextBrush" Color="#1D2333" />
-    <SolidColorBrush x:Key="SubTextBrush" Color="#6B7387" />
-    <SolidColorBrush x:Key="AccentBrush" Color="#1F7AE0" />
-    <SolidColorBrush x:Key="InBrush" Color="#F5BE00" />
-    <SolidColorBrush x:Key="OutBrush" Color="#EC4F86" />
-    <SolidColorBrush x:Key="DangerBrush" Color="#D93636" />
-    <SolidColorBrush x:Key="OkBrush" Color="#1FA971" />
-    <SolidColorBrush x:Key="HoverBrush" Color="#E7EBF2" />
-    <SolidColorBrush x:Key="SelectedBrush" Color="#DCE8FB" />
-    <SolidColorBrush x:Key="ThumbBrush" Color="#C5CCD9" />
-    <SolidColorBrush x:Key="ThumbHoverBrush" Color="#A9B2C3" />
-    <SolidColorBrush x:Key="BannerBrush" Color="#FFF1DC" />
-    <SolidColorBrush x:Key="AllowedBrush" Color="#DDF5EB" />
-    <SolidColorBrush x:Key="BlockedBrush" Color="#FBE1E1" />
-    <SolidColorBrush x:Key="ToastBrush" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="TipBrush" Color="#F7FFFFFF" />
-    <SolidColorBrush x:Key="ChartGridBrush" Color="#E6E9F0" />
-    <SolidColorBrush x:Key="MapLandBrush" Color="#DDE2EC" />
-    <SolidColorBrush x:Key="MapBorderBrush" Color="#FFFFFF" />
+    <!-- Light frosted glass: a sky-blue tint over the light acrylic backdrop, milky white surfaces with a
+         bright rim on the top-left edge, and dark navy text for contrast. -->
+    <LinearGradientBrush x:Key="BgBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#7AC4E4FF" Offset="0" />
+        <GradientStop Color="#5AA8D2F8" Offset="0.55" />
+        <GradientStop Color="#6ABCD8FF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="TitleBarBrush" Color="#33FFFFFF" />
+    <LinearGradientBrush x:Key="PanelBrush" StartPoint="0,0" EndPoint="0.3,1">
+        <GradientStop Color="#8CFFFFFF" Offset="0" />
+        <GradientStop Color="#55FFFFFF" Offset="0.5" />
+        <GradientStop Color="#40FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="Panel2Brush" Color="#80FFFFFF" />
+    <SolidColorBrush x:Key="LineBrush" Color="#90FFFFFF" />
+    <LinearGradientBrush x:Key="CardBorderBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#FFFFFFFF" Offset="0" />
+        <GradientStop Color="#90FFFFFF" Offset="0.25" />
+        <GradientStop Color="#40FFFFFF" Offset="0.6" />
+        <GradientStop Color="#B0FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="TextBrush" Color="#0B2545" />
+    <SolidColorBrush x:Key="SubTextBrush" Color="#3F5D82" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#0A7CFF" />
+    <SolidColorBrush x:Key="InBrush" Color="#F0AA00" />
+    <SolidColorBrush x:Key="OutBrush" Color="#E2427A" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#D2332C" />
+    <SolidColorBrush x:Key="OkBrush" Color="#11875A" />
+    <SolidColorBrush x:Key="HoverBrush" Color="#50FFFFFF" />
+    <SolidColorBrush x:Key="SelectedBrush" Color="#90FFFFFF" />
+    <SolidColorBrush x:Key="ThumbBrush" Color="#500B2545" />
+    <SolidColorBrush x:Key="ThumbHoverBrush" Color="#800B2545" />
+    <SolidColorBrush x:Key="BannerBrush" Color="#80FFE2B0" />
+    <SolidColorBrush x:Key="AllowedBrush" Color="#6036C98E" />
+    <SolidColorBrush x:Key="BlockedBrush" Color="#60F04B4B" />
+    <SolidColorBrush x:Key="ToastBrush" Color="#F4F7FBFF" />
+    <SolidColorBrush x:Key="TipBrush" Color="#F2FFFFFF" />
+    <SolidColorBrush x:Key="ChartGridBrush" Color="#400B2545" />
+    <SolidColorBrush x:Key="MapLandBrush" Color="#80FFFFFF" />
+    <SolidColorBrush x:Key="MapBorderBrush" Color="#50A8D2F8" />
 </ResourceDictionary>

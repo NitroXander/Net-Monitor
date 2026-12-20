@@ -13,10 +13,9 @@
                             <RadioButton Style="{StaticResource Segment}" GroupName="Theme" Content="System" Tag="System" Checked="Theme_Checked" />
                             <RadioButton Style="{StaticResource Segment}" GroupName="Theme" Content="Dark" Tag="Dark" Checked="Theme_Checked" />
                             <RadioButton Style="{StaticResource Segment}" GroupName="Theme" Content="Light" Tag="Light" Checked="Theme_Checked" />
-                            <RadioButton Style="{StaticResource Segment}" GroupName="Theme" Content="Liquid glass" Tag="Glass" Checked="Theme_Checked" />
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="Liquid glass uses the Windows 11 acrylic backdrop, so the desktop shows through the window."
+                    <TextBlock Text="Light is a frosted glass theme over the Windows 11 acrylic backdrop. Transparency fades the whole window so the apps behind it show through."
                                Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,8,0,0" />
                     <DockPanel Margin="0,14,0,0" MaxWidth="440" HorizontalAlignment="Left" Width="440">
                         <TextBlock Text="Window transparency" VerticalAlignment="Center" Margin="0,0,14,0" />

@@ -53,7 +53,7 @@ Built to stay small: a native background service plus a tray UI that frees its m
 
 Also:
 
-- **Themes** — System, Dark, Light and **Liquid glass** (Windows 11 acrylic backdrop).
+- **Themes** — System, Dark and a frosted light-blue **Light** glass theme (Windows 11 acrylic backdrop), plus a window transparency slider that fades the whole window.
 - **Custom notifications** — stacked toasts with the app's icon that slide in and fade out slowly.
 - **Tray icon** — closing the window keeps monitoring in the background and releases UI memory.
 - **Offline GeoIP** — country lookups use a local database; no IP address leaves your PC.
@@ -238,7 +238,7 @@ Net-Monitor/
 │     ├─ Controls/              Custom-drawn TrafficGraph and WorldMap
 │     ├─ Views/                 Graph, Firewall, Usage, Things, Alerts, Settings
 │     ├─ Infrastructure/        Service client, live store, tray, toasts, theme manager
-│     ├─ Themes/                Dark, Light and Glass colour palettes
+│     ├─ Themes/                Dark and Light colour palettes
 │     └─ Assets/                World outlines and country label points
 └─ tools/
    └─ build-map-assets.ps1      Regenerates Assets/ from Natural Earth data
