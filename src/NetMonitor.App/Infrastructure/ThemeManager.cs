@@ -16,13 +16,13 @@ public static class ThemeManager
     private const string RegistryPath = @"Software\NetMonitor";
     private const string RegistryValue = "Theme";
     private const string TransparencyValue = "Transparency";
-    // A window restored fully invisible could not be found again, so startup caps the saved value.
-    private const int MaxStartupTransparency = 90;
+    // Beyond this the window gets too faint to read or find again.
+    public const int MaxTransparency = 60;
 
     public static AppTheme Selected { get; private set; } = AppTheme.Dark;
     public static AppTheme Effective { get; private set; } = AppTheme.Dark;
 
-    /// <summary>Whole-window transparency in percent (0 = opaque, 100 = fully see-through).</summary>
+    /// <summary>Whole-window transparency in percent (0 = opaque, up to <see cref="MaxTransparency"/>).</summary>
     public static int Transparency { get; private set; }
 
     private static bool SeeThrough => Effective == AppTheme.Light;
@@ -40,7 +40,7 @@ public static class ThemeManager
             else if (Enum.TryParse<AppTheme>(savedTheme, out var saved) && Enum.IsDefined(saved))
                 Selected = saved;
             if (key?.GetValue(TransparencyValue) is int transparency)
-                Transparency = Math.Clamp(transparency, 0, MaxStartupTransparency);
+                Transparency = Math.Clamp(transparency, 0, MaxTransparency);
         }
         Apply(Selected, save: false);
         SystemEvents.UserPreferenceChanged += (_, e) =>
@@ -69,7 +69,7 @@ public static class ThemeManager
 
     public static void SetTransparency(int percent)
     {
-        percent = Math.Clamp(percent, 0, 100);
+        percent = Math.Clamp(percent, 0, MaxTransparency);
         if (percent == Transparency)
             return;
         Transparency = percent;

@@ -21,7 +21,7 @@
                         <TextBlock Text="Window transparency" VerticalAlignment="Center" Margin="0,0,14,0" />
                         <TextBlock x:Name="TransparencyText" DockPanel.Dock="Right" Width="40" TextAlignment="Right"
                                    VerticalAlignment="Center" Style="{StaticResource SubText}" />
-                        <Slider x:Name="TransparencySlider" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"
+                        <Slider x:Name="TransparencySlider" Minimum="0" Maximum="60" TickFrequency="5" IsSnapToTickEnabled="True"
                                 VerticalAlignment="Center" ValueChanged="Transparency_Changed" />
                     </DockPanel>
                 </StackPanel>

@@ -44,7 +44,7 @@ Built to stay small: a native background service plus a tray UI that frees its m
 
 | Tab | What it does |
 | --- | --- |
-| **Graph** | Live incoming/outgoing traffic chart (5 min, 3 h, 24 h, week) with smooth GlassWire-style curves. App bubbles mark when an app starts using the network. **Apps** mode shows per-app usage; **Map** mode shows which countries your apps talk to. |
+| **Graph** | Live incoming/outgoing traffic chart (5 min, 3 h, 24 h, week) with smooth GlassWire-style curves. App bubbles mark when an app starts using the network. **Apps** mode shows per-app usage; **Map** mode shows which countries your apps talk to, with curved connection lines from your location (worked out from the PC's time zone, offline). |
 | **Firewall** | Every app that has used the network, with live usage and a one-click **Allow / Blocked** toggle (Windows Firewall rules, inbound and outbound). |
 | **Usage** | Totals for today, 7 days and 30 days, broken down by app and by remote host. |
 | **Things** | Devices on your local network (ARP table, optional ping sweep), with names where available. |
@@ -53,7 +53,7 @@ Built to stay small: a native background service plus a tray UI that frees its m
 
 Also:
 
-- **Themes** — System, Dark and a frosted light-blue **Light** glass theme (Windows 11 acrylic backdrop), plus a window transparency slider that fades the whole window.
+- **Themes** — System, Dark and a frosted light-blue **Light** glass theme (Windows 11 acrylic backdrop), plus a window transparency slider (up to 60%) that fades the whole window.
 - **Custom notifications** — stacked toasts with the app's icon that slide in and fade out slowly.
 - **Tray icon** — closing the window keeps monitoring in the background and releases UI memory.
 - **Offline GeoIP** — country lookups use a local database; no IP address leaves your PC.

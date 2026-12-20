@@ -101,8 +101,26 @@ public sealed class WorldMap : FrameworkElement
             var center = Project(map, bubble.Country.Lat, bubble.Country.Lon);
             var radius = 4 + (maxRadius - 4) * Math.Sqrt(bubble.Total / (double)max);
             _placed.Add((bubble, center, radius));
+        }
 
-            var color = Mix(palette.In, palette.Out, bubble.Total == 0 ? 0 : bubble.Out / (double)bubble.Total);
+        var hovered = _mouse is { } m ? HitTest(m) : null;
+        var home = Home is { } h ? Project(map, h.Lat, h.Lon) : (Point?)null;
+        if (home is { } from)
+        {
+            var focus = hovered?.Bubble.Country.Code ?? _selected;
+            // Thin, faint lines first so the busiest and focused connections end up on top.
+            foreach (var (bubble, center, _) in _placed.AsEnumerable().Reverse())
+            {
+                if (bubble.Country.Code.Equals(Home!.Code, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var focused = focus is not null && bubble.Country.Code.Equals(focus, StringComparison.OrdinalIgnoreCase);
+                DrawArc(dc, from, center, BubbleColor(bubble, palette), Math.Sqrt(bubble.Total / (double)max), focus is null ? null : focused);
+            }
+        }
+
+        foreach (var (bubble, center, radius) in _placed)
+        {
+            var color = BubbleColor(bubble, palette);
             var fill = new SolidColorBrush(Color.FromArgb(0x80, color.R, color.G, color.B));
             fill.Freeze();
             var stroke = new Pen(new SolidColorBrush(color), 1.5);
@@ -112,8 +130,60 @@ public sealed class WorldMap : FrameworkElement
                 dc.DrawEllipse(null, selectedPen, center, radius + 3, radius + 3);
         }
 
-        if (_mouse is { } mouse && HitTest(mouse) is { } hit)
+        if (home is { } you)
+            DrawHome(dc, you, palette);
+
+        if (hovered is { } hit)
             DrawTooltip(dc, hit.Bubble, hit.Center, hit.Radius, size, palette);
+    }
+
+    private static CountryInfo? Home => WorldData.Home;
+
+    private static Color BubbleColor(CountryBubble bubble, ChartPalette palette) =>
+        Mix(palette.In, palette.Out, bubble.Total == 0 ? 0 : bubble.Out / (double)bubble.Total);
+
+    /// <summary>Curved line bowing towards the top of the map; <paramref name="focused"/> is null when nothing is focused.</summary>
+    private static void DrawArc(DrawingContext dc, Point from, Point to, Color color, double share, bool? focused)
+    {
+        var delta = to - from;
+        var length = delta.Length;
+        if (length < 4)
+            return;
+        var normal = new Vector(-delta.Y, delta.X) / length;
+        if (normal.Y > 0)
+            normal = -normal;
+        var control = from + delta / 2 + normal * length * 0.28;
+
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
+        {
+            ctx.BeginFigure(from, isFilled: false, isClosed: false);
+            ctx.QuadraticBezierTo(control, to, isStroked: true, isSmoothJoin: false);
+        }
+        geometry.Freeze();
+
+        byte alpha = focused switch { true => 0xF0, false => 0x30, null => 0xA0 };
+        var thickness = (1.5 + 2.5 * share) * (focused == true ? 1.6 : 1);
+        var pen = new Pen(new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B)), thickness)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+        };
+        pen.Freeze();
+        dc.DrawGeometry(null, pen, geometry);
+    }
+
+    private void DrawHome(DrawingContext dc, Point at, ChartPalette palette)
+    {
+        var accent = palette.Accent is SolidColorBrush solid ? solid.Color : Colors.DodgerBlue;
+        dc.DrawEllipse(Frozen(new SolidColorBrush(Color.FromArgb(0x26, accent.R, accent.G, accent.B))), null, at, 16, 16);
+        dc.DrawEllipse(null, Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromArgb(0x50, accent.R, accent.G, accent.B))), 1)), at, 11, 11);
+        dc.DrawEllipse(palette.Accent, Frozen(new Pen(Brushes.White, 2)), at, 6, 6);
+        var label = Text("You (approx.)", 12, palette.Accent, VisualTreeHelper.GetDpi(this).PixelsPerDip, BoldFont);
+        var ownBubble = _placed.FirstOrDefault(p => p.Bubble.Country.Code == Home?.Code).Radius;
+        var left = at.X + Math.Max(12, ownBubble + 6);
+        dc.DrawRoundedRectangle(palette.Tip, null, new Rect(left - 6, at.Y - label.Height / 2 - 3, label.Width + 12, label.Height + 6), 8, 8);
+        dc.DrawText(label, new Point(left, at.Y - label.Height / 2));
     }
 
     private (CountryBubble Bubble, Point Center, double Radius)? HitTest(Point point)
