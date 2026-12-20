@@ -108,14 +108,15 @@ public static class ThemeManager
             return;
         }
 
-        var glass = SeeThrough || Transparency > 0;
-        var state = new FrameState(glass, Effective == AppTheme.Dark, SeeThrough && Transparency == 0, Transparency > 0);
-        // Re-sending the frame and DWM settings on every slider step can leave DWM showing a stale frame,
-        // so they only go out when they actually change.
-        if (!s_frames.TryGetValue(handle, out var applied) || applied != state)
+        var state = new FrameState(Effective == AppTheme.Dark, SeeThrough && Transparency == 0);
+        var known = s_frames.TryGetValue(handle, out var applied);
+        if (!known)
+            InitFrame(window, handle);
+        if (!known || applied != state)
         {
             s_frames[handle] = state;
-            ApplyFrame(window, handle, state);
+            SetAttribute(handle, DwmwaUseImmersiveDarkMode, state.Dark ? 1 : 0);
+            SetAttribute(handle, DwmwaSystemBackdropType, state.Acrylic ? DwmsbtTransientWindow : DwmsbtNone);
         }
 
         if (VisualTreeHelper.GetChildrenCount(window) > 0 && VisualTreeHelper.GetChild(window, 0) is UIElement root)
@@ -133,44 +134,42 @@ public static class ThemeManager
         }
     }
 
-    private readonly record struct FrameState(bool Glass, bool Dark, bool Acrylic, bool SeeThroughAlpha);
+    private readonly record struct FrameState(bool Dark, bool Acrylic);
 
     private static readonly Dictionary<IntPtr, FrameState> s_frames = new();
     private static readonly HashSet<Window> s_pendingOpacity = new();
 
-    private static void ApplyFrame(Window window, IntPtr handle, FrameState state)
+    /// <summary>
+    /// Puts the window in see-through mode once, for its whole life: WPF only sets up an alpha-capable surface when
+    /// the window is first rendered, so switching it on later stays invisible until the window is minimized and restored.
+    /// Solid themes simply paint an opaque background on top.
+    /// </summary>
+    private static void InitFrame(Window window, IntPtr handle)
     {
-        window.Closed -= ForgetFrame;
         window.Closed += ForgetFrame;
 
         WindowChrome.SetWindowChrome(window, new WindowChrome
         {
             CaptionHeight = 56,
             ResizeBorderThickness = new Thickness(6),
-            GlassFrameThickness = state.Glass ? new Thickness(-1) : new Thickness(0),
+            GlassFrameThickness = new Thickness(-1),
             CornerRadius = new CornerRadius(0),
             UseAeroCaptionButtons = false,
         });
         window.SetResourceReference(Control.BackgroundProperty, "BgBrush");
         if (HwndSource.FromHwnd(handle) is { CompositionTarget: { } target })
-            target.BackgroundColor = state.Glass ? Colors.Transparent : Colors.Black;
+            target.BackgroundColor = Colors.Transparent;
 
         // With the frame extended into the client area, DWM would draw its own caption buttons under ours.
         var style = (long)GetWindowLongPtr(handle, GwlStyle);
-        SetWindowLongPtr(handle, GwlStyle, (nint)(state.Glass ? style & ~WsSysMenu : style | WsSysMenu));
+        SetWindowLongPtr(handle, GwlStyle, (nint)(style & ~WsSysMenu));
 
         SetAttribute(handle, DwmwaWindowCornerPreference, DwmwcpRound);
-        // See-through windows sit on acrylic: dark for the Dark theme, light (tinted by the palette) otherwise.
-        SetAttribute(handle, DwmwaUseImmersiveDarkMode, state.Dark ? 1 : 0);
-        SetAttribute(handle, DwmwaSystemBackdropType, state.Acrylic ? DwmsbtTransientWindow : DwmsbtNone);
         // Blur-behind with an empty region makes DWM honour the window's alpha without blurring or filling the frame.
-        var region = state.SeeThroughAlpha ? CreateRectRgn(0, 0, -1, -1) : IntPtr.Zero;
-        var blur = new DwmBlurBehind { Flags = DwmBbEnable | DwmBbBlurRegion, Enable = state.SeeThroughAlpha, Region = region };
+        var region = CreateRectRgn(0, 0, -1, -1);
+        var blur = new DwmBlurBehind { Flags = DwmBbEnable | DwmBbBlurRegion, Enable = true, Region = region };
         _ = DwmEnableBlurBehindWindow(handle, ref blur);
-        if (region != IntPtr.Zero)
-            DeleteObject(region);
-
-        // Style and DWM changes only reach the screen once the frame is recalculated.
+        DeleteObject(region);
         SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
     }
 
