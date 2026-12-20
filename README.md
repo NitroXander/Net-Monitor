@@ -10,6 +10,7 @@ Built to stay small: a native background service plus a tray UI that frees its m
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet)
 ![UI](https://img.shields.io/badge/UI-WPF-5C2D91)
+![License](https://img.shields.io/badge/license-MIT-green)
 ![Status](https://img.shields.io/badge/status-early%20development-orange)
 
 </div>
@@ -46,10 +47,19 @@ Built to stay small: a native background service plus a tray UI that frees its m
 | --- | --- |
 | **Graph** | Live incoming/outgoing traffic chart (5 min, 3 h, 24 h, week) with smooth GlassWire-style curves. App bubbles mark when an app starts using the network. **Apps** mode shows per-app usage; **Map** mode shows which countries your apps talk to, with curved connection lines from your location (from your public IP). Scroll to zoom, drag to pan, double-click to reset. |
 | **Firewall** | Every app that has used the network, with live usage and a one-click **Allow / Blocked** toggle (Windows Firewall rules, inbound and outbound). |
-| **Usage** | Totals for today, 7 days and 30 days, broken down by app and by remote host. |
+| **Usage** | Totals for today, 7 days and 30 days, broken down by app and by remote host (shown by domain name, for example `api.github.com`, when known). |
 | **Things** | Devices on your local network, found with an ARP sweep (catches phones that ignore ping or sleep in Wi-Fi power save), with names where available. Devices seen in the last 15 minutes stay listed. |
-| **Alerts** | History of events such as "app accessed the network for the first time". |
-| **Settings** | Theme, window transparency, start with Windows, map location, alerts (with a test notification), history retention, service install/uninstall. |
+| **Alerts** | History of events: new apps, apps blocked by ask-to-connect, uploads while you're away, unusual traffic, data limits, start-up entries and hosts file changes. |
+| **Settings** | Theme, window transparency, start with Windows, map location, alerts (with a test notification), ask-to-connect, data limits, history retention, service install/uninstall. |
+
+Protection and alerts:
+
+- **Domain names** — the service listens to the Windows DNS client (ETW) and remembers which domain each IP address was looked up for, so hosts show as `downloads.example.com` instead of a bare IP.
+- **Ask to connect (lockdown)** — optional. A new app is blocked in Windows Firewall as soon as it first uses the network, and a notification with **Allow** / **Keep blocked** buttons lets you decide. Windows components are never blocked automatically.
+- **Away-from-PC uploads** — an alert when an app uploads 20 MB or more in a minute after 5 minutes without mouse or keyboard input.
+- **Unusual traffic** — an alert when an app uses at least 200 MB in an hour and five times its usual hourly amount over the last 14 days.
+- **Data limits** — daily and monthly caps (in GB) with alerts at 80% and 100%, and current usage shown in Settings.
+- **System changes** — alerts when a program is added to start-up (Run / RunOnce registry keys or Startup folders, all users) or the hosts file changes.
 
 Also:
 
@@ -230,8 +240,8 @@ Net-Monitor/
 ├─ src/
 │  ├─ NetMonitor.Core/          Shared IPC protocol (requests, responses, models) + formatting helpers
 │  ├─ NetMonitor.Service/       Background service (NativeAOT-compatible)
-│  │  ├─ Capture/               Kernel ETW session, event parsing, traffic aggregator
-│  │  ├─ Monitoring/            Monitor engine, process and reverse-DNS resolvers
+│  │  ├─ Capture/               Kernel ETW session, DNS client trace, event parsing, traffic aggregator
+│  │  ├─ Monitoring/            Monitor engine, alerts, system (start-up / hosts) watcher, resolvers
 │  │  ├─ Storage/               SQLite schema and queries
 │  │  ├─ Geo/                   Offline GeoIP (DB-IP Lite) download and lookups
 │  │  ├─ Firewall/              Windows Firewall COM interop
@@ -254,6 +264,7 @@ Net-Monitor/
 | Usage history, apps, alerts, settings | `%ProgramData%\NetMonitor\netmonitor.db` |
 | GeoIP database (after you opt in) | `%ProgramData%\NetMonitor\geo.db` |
 | Service log (rotated at 1 MB) | `%ProgramData%\NetMonitor\service.log` |
+| Last seen start-up entries and hosts file summary | `%ProgramData%\NetMonitor\system-snapshot.txt` |
 | UI theme choice | `HKCU\Software\NetMonitor` |
 
 *Settings → History → Open data folder* takes you there.
@@ -267,6 +278,7 @@ Net-Monitor/
 - To place "You" on the map, the UI asks `ipwho.is` (fallback `ipapi.co`) for the location of your public IP
   every few hours or when your network changes. Turn it off under Settings > General.
 - Reverse DNS lookups for remote hosts go through your normal DNS resolver.
+- Domain names come from DNS lookups Windows already makes; NetMonitor only reads the answers locally and stores the name next to the IP.
 
 ## Performance
 
@@ -299,12 +311,10 @@ Details of any failed request are written to `service.log`.
 
 ## Roadmap
 
-- Real domain names for connections (DNS client ETW)
-- "Ask to connect" / lockdown mode for new apps
-- Alerts for uploads while you're away, per-app traffic baselines
-- Watch for new start-up entries and hosts file changes
-- Data usage limits and alerts
 - Signed installer
+- Per-app connection details (live list of hosts and ports for one app)
+- Block by domain or country
+- Optional DNS-over-HTTPS awareness and per-app network profiles
 
 Ideas and pull requests are welcome.
 
@@ -319,4 +329,4 @@ Ideas and pull requests are welcome.
 
 ## License
 
-No license has been chosen yet. Until one is added, all rights are reserved by the author.
+NetMonitor is released under the [MIT License](LICENSE). Third-party data keeps its own license (see above).

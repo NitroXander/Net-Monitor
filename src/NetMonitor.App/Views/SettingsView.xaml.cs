@@ -39,7 +39,8 @@ public partial class SettingsView : UserControl, IPage
             var response = await App.Service.SendAsync(new Request { Op = Ops.GetSettings });
             _settings = response.Settings;
             var connected = _settings is not null;
-            AlertNewApp.IsEnabled = Retention.IsEnabled = connected;
+            foreach (var control in new Control[] { AlertNewApp, AlertIdleUpload, AlertUnusual, AlertSystemChanges, AskToConnect, Retention, DailyLimit, MonthlyLimit, SaveLimits })
+                control.IsEnabled = connected;
             ServiceStatus.Text = connected
                 ? "The NetMonitor service is running and recording network usage."
                 : ServiceClient.NotRunningMessage + " Install it so monitoring runs in the background even when this window is closed.";
@@ -47,14 +48,65 @@ public partial class SettingsView : UserControl, IPage
                 return;
 
             AlertNewApp.IsChecked = _settings.AlertOnNewApp;
+            AlertIdleUpload.IsChecked = _settings.AlertIdleUpload;
+            AlertUnusual.IsChecked = _settings.AlertUnusualTraffic;
+            AlertSystemChanges.IsChecked = _settings.AlertSystemChanges;
+            AskToConnect.IsChecked = _settings.AskToConnect;
             Retention.SelectedItem = Retention.Items.Cast<ComboBoxItem>()
                 .OrderBy(i => Math.Abs(int.Parse((string)i.Tag) - _settings.RetentionDays))
                 .First();
+            DailyLimit.Text = FormatGb(_settings.DailyLimitMb);
+            MonthlyLimit.Text = FormatGb(_settings.MonthlyLimitMb);
+            LimitStatus.Text = "";
+            await RefreshDataUsageAsync();
         }
         finally
         {
             _loading = false;
         }
+    }
+
+    private static string FormatGb(long megabytes) =>
+        megabytes <= 0 ? "" : (megabytes / 1024.0).ToString("0.##", System.Globalization.CultureInfo.CurrentCulture);
+
+    private static bool TryParseGb(string text, out long megabytes)
+    {
+        megabytes = 0;
+        if (string.IsNullOrWhiteSpace(text))
+            return true;
+        if (!double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var gb) || gb < 0 || gb > 100_000)
+            return false;
+        megabytes = (long)Math.Round(gb * 1024);
+        return true;
+    }
+
+    private async Task RefreshDataUsageAsync()
+    {
+        var response = await App.Service.SendAsync(new Request { Op = Ops.DataUsage });
+        if (response.DataUsage is not { } usage || _settings is null)
+            return;
+        TodayUsage.Text = Describe("Today", usage.Today, _settings.DailyLimitMb);
+        MonthUsage.Text = Describe("This month", usage.Month, _settings.MonthlyLimitMb);
+
+        static string Describe(string label, long used, long limitMb) => limitMb > 0
+            ? $"{label}: {ByteFormat.Size(used)} of {ByteFormat.Size(limitMb * 1024 * 1024)} ({Math.Min(999, used * 100 / (limitMb * 1024 * 1024))}%)"
+            : $"{label}: {ByteFormat.Size(used)}";
+    }
+
+    private async void SaveLimits_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settings is null)
+            return;
+        if (!TryParseGb(DailyLimit.Text, out var daily) || !TryParseGb(MonthlyLimit.Text, out var monthly))
+        {
+            LimitStatus.Text = "Enter a number of gigabytes, for example 2 or 1.5.";
+            return;
+        }
+        _settings.DailyLimitMb = daily;
+        _settings.MonthlyLimitMb = monthly;
+        await SaveServiceSettingsAsync();
+        LimitStatus.Text = "Saved.";
+        await RefreshDataUsageAsync();
     }
 
     public void Deactivate()
@@ -66,6 +118,10 @@ public partial class SettingsView : UserControl, IPage
         if (_loading || _settings is null)
             return;
         _settings.AlertOnNewApp = AlertNewApp.IsChecked == true;
+        _settings.AlertIdleUpload = AlertIdleUpload.IsChecked == true;
+        _settings.AlertUnusualTraffic = AlertUnusual.IsChecked == true;
+        _settings.AlertSystemChanges = AlertSystemChanges.IsChecked == true;
+        _settings.AskToConnect = AskToConnect.IsChecked == true;
         if (Retention.SelectedItem is ComboBoxItem { Tag: string days })
             _settings.RetentionDays = int.Parse(days);
         await App.Service.SendAsync(new Request { Op = Ops.SetSettings, Settings = _settings });

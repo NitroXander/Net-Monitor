@@ -171,4 +171,10 @@ internal static unsafe partial class EtwNative
 
     [LibraryImport("advapi32.dll")]
     public static partial int CloseTrace(ulong traceHandle);
+
+    public const uint EVENT_CONTROL_CODE_ENABLE_PROVIDER = 1;
+
+    [LibraryImport("advapi32.dll")]
+    public static partial int EnableTraceEx2(ulong sessionHandle, in Guid providerId, uint controlCode, byte level,
+        ulong matchAnyKeyword, ulong matchAllKeyword, uint timeout, IntPtr enableParameters);
 }

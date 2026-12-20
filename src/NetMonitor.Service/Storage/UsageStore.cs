@@ -61,14 +61,87 @@ internal sealed class UsageStore : IDisposable
 
     private void Migrate()
     {
-        long hasCountry;
+        foreach (var column in new[] { "country", "domain" })
+        {
+            long exists;
+            lock (_lock)
+            {
+                using var info = Command("SELECT COUNT(*) FROM pragma_table_info('hosts') WHERE name = $c", ("$c", column));
+                exists = (long)info.ExecuteScalar()!;
+            }
+            if (exists == 0)
+                Execute($"ALTER TABLE hosts ADD COLUMN {column} TEXT");
+        }
+    }
+
+    /// <summary>Domain name the host was looked up by (from DNS client events).</summary>
+    public void SetHostDomain(long id, string domain)
+    {
         lock (_lock)
         {
-            using var info = Command("SELECT COUNT(*) FROM pragma_table_info('hosts') WHERE name = 'country'");
-            hasCountry = (long)info.ExecuteScalar()!;
+            using var cmd = Command("UPDATE hosts SET domain = $d WHERE id = $id AND (domain IS NULL OR domain <> $d)",
+                ("$d", domain), ("$id", id));
+            cmd.ExecuteNonQuery();
         }
-        if (hasCountry == 0)
-            Execute("ALTER TABLE hosts ADD COLUMN country TEXT");
+    }
+
+    /// <summary>Total bytes in both directions for whole minutes in [fromMinute, toMinute).</summary>
+    public long TotalBytes(long fromMinute, long toMinute)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command("SELECT COALESCE(SUM(bytes_in + bytes_out), 0) FROM usage WHERE minute >= $f AND minute < $t",
+                ("$f", fromMinute), ("$t", toMinute));
+            return (long)cmd.ExecuteScalar()!;
+        }
+    }
+
+    /// <summary>
+    /// Per app: bytes in the last hour, and the average bytes per active hour over the preceding
+    /// <paramref name="historyDays"/> days. Only apps first seen before the history window are included.
+    /// </summary>
+    public List<(string Key, string Name, string? Path, long LastHour, double HourlyAverage)> AppBaselines(long nowMinute, int historyDays)
+    {
+        const string sql = """
+            WITH recent AS (
+                SELECT app_id, SUM(bytes_in + bytes_out) AS bytes FROM usage
+                WHERE minute >= $now - 60 GROUP BY app_id),
+            history AS (
+                SELECT app_id, SUM(bytes_in + bytes_out) * 1.0 / COUNT(DISTINCT minute / 60) AS avg_hour FROM usage
+                WHERE minute >= $now - 60 - $days * 1440 AND minute < $now - 60 GROUP BY app_id)
+            SELECT a.key, a.name, a.path, r.bytes, COALESCE(h.avg_hour, 0) FROM recent r
+            JOIN apps a ON a.id = r.app_id LEFT JOIN history h ON h.app_id = r.app_id
+            WHERE a.first_seen < $seen
+            """;
+        lock (_lock)
+        {
+            using var cmd = Command(sql, ("$now", nowMinute), ("$days", historyDays), ("$seen", (nowMinute - historyDays * 1440L) * 60));
+            using var reader = cmd.ExecuteReader();
+            var result = new List<(string, string, string?, long, double)>();
+            while (reader.Read())
+                result.Add((reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3), reader.GetDouble(4)));
+            return result;
+        }
+    }
+
+    /// <summary>Small persistent key/value state (alert bookkeeping) kept in the settings table under a "state." prefix.</summary>
+    public string? GetState(string key)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command("SELECT value FROM settings WHERE key = $k", ("$k", "state." + key));
+            return cmd.ExecuteScalar() as string;
+        }
+    }
+
+    public void SetState(string key, string value)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command("INSERT INTO settings(key, value) VALUES($k, $v) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                ("$k", "state." + key), ("$v", value));
+            cmd.ExecuteNonQuery();
+        }
     }
 
     public void SetHostCountry(long id, string country)
@@ -255,7 +328,7 @@ internal sealed class UsageStore : IDisposable
     public List<UsageRow> HostUsage(long from, long to, string? appKey)
     {
         var sql =
-            "SELECT h.ip, COALESCE(h.name, h.ip), NULL, SUM(u.bytes_in) AS i, SUM(u.bytes_out) AS o FROM usage u " +
+            "SELECT h.ip, COALESCE(h.domain, h.name, h.ip), NULL, SUM(u.bytes_in) AS i, SUM(u.bytes_out) AS o FROM usage u " +
             "JOIN hosts h ON h.id = u.host_id " +
             (appKey is null ? "" : "JOIN apps a ON a.id = u.app_id AND a.key = $k ") +
             "WHERE u.minute >= $f AND u.minute < $to GROUP BY u.host_id ORDER BY i + o DESC LIMIT 500";
@@ -376,6 +449,12 @@ internal sealed class UsageStore : IDisposable
                 {
                     case "alertOnNewApp": settings.AlertOnNewApp = value == "1"; break;
                     case "retentionDays" when int.TryParse(value, out var days): settings.RetentionDays = days; break;
+                    case "askToConnect": settings.AskToConnect = value == "1"; break;
+                    case "alertIdleUpload": settings.AlertIdleUpload = value == "1"; break;
+                    case "alertUnusualTraffic": settings.AlertUnusualTraffic = value == "1"; break;
+                    case "alertSystemChanges": settings.AlertSystemChanges = value == "1"; break;
+                    case "dailyLimitMb" when long.TryParse(value, out var daily): settings.DailyLimitMb = daily; break;
+                    case "monthlyLimitMb" when long.TryParse(value, out var monthly): settings.MonthlyLimitMb = monthly; break;
                 }
             }
         }
@@ -386,10 +465,16 @@ internal sealed class UsageStore : IDisposable
     {
         lock (_lock)
         {
+            static string Bit(bool value) => value ? "1" : "0";
             using var cmd = Command(
-                "INSERT INTO settings(key, value) VALUES('alertOnNewApp', $a), ('retentionDays', $r) " +
+                "INSERT INTO settings(key, value) VALUES('alertOnNewApp', $a), ('retentionDays', $r), ('askToConnect', $ask), " +
+                "('alertIdleUpload', $idle), ('alertUnusualTraffic', $unusual), ('alertSystemChanges', $sys), " +
+                "('dailyLimitMb', $day), ('monthlyLimitMb', $month) " +
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                ("$a", settings.AlertOnNewApp ? "1" : "0"), ("$r", settings.RetentionDays.ToString()));
+                ("$a", Bit(settings.AlertOnNewApp)), ("$r", settings.RetentionDays.ToString()), ("$ask", Bit(settings.AskToConnect)),
+                ("$idle", Bit(settings.AlertIdleUpload)), ("$unusual", Bit(settings.AlertUnusualTraffic)),
+                ("$sys", Bit(settings.AlertSystemChanges)), ("$day", settings.DailyLimitMb.ToString()),
+                ("$month", settings.MonthlyLimitMb.ToString()));
             cmd.ExecuteNonQuery();
         }
     }

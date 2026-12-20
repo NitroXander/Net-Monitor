@@ -41,7 +41,52 @@
                 <StackPanel>
                     <TextBlock Text="Alerts" FontWeight="SemiBold" Margin="0,0,0,6" />
                     <CheckBox x:Name="AlertNewApp" Content="Alert me when an app accesses the network for the first time" Click="ServiceSetting_Changed" />
+                    <CheckBox x:Name="AlertIdleUpload" Content="Alert me when an app uploads a lot while I'm away from the PC" Margin="0,8,0,0" Click="ServiceSetting_Changed" />
+                    <CheckBox x:Name="AlertUnusual" Content="Alert me when an app uses far more data than it usually does" Margin="0,8,0,0" Click="ServiceSetting_Changed" />
+                    <CheckBox x:Name="AlertSystemChanges" Content="Alert me when programs are added to startup or the hosts file changes" Margin="0,8,0,0" Click="ServiceSetting_Changed" />
                     <Button Content="Show test notification" HorizontalAlignment="Left" Margin="0,12,0,0" Click="TestNotification_Click" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="Protection" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <CheckBox x:Name="AskToConnect" Content="Ask to connect: block new apps until I allow them" Click="ServiceSetting_Changed" />
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="22,2,0,0"
+                               Text="A new app is blocked in Windows Firewall the moment it first uses the network, and a notification lets you allow it. Its very first connection may already have gone through. Windows components are never blocked automatically." />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="Data limits" FontWeight="SemiBold" Margin="0,0,0,10" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition />
+                            <RowDefinition Height="8" />
+                            <RowDefinition />
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Daily limit" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <TextBox x:Name="DailyLimit" Grid.Column="1" Width="80" Height="30" Padding="8,0" VerticalContentAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="GB" VerticalAlignment="Center" Margin="8,0,16,0" Style="{StaticResource SubText}" />
+                        <TextBlock x:Name="TodayUsage" Grid.Column="3" VerticalAlignment="Center" Style="{StaticResource SubText}" />
+                        <TextBlock Grid.Row="2" Text="Monthly limit" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <TextBox x:Name="MonthlyLimit" Grid.Row="2" Grid.Column="1" Width="80" Height="30" Padding="8,0" VerticalContentAlignment="Center" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" Text="GB" VerticalAlignment="Center" Margin="8,0,16,0" Style="{StaticResource SubText}" />
+                        <TextBlock x:Name="MonthUsage" Grid.Row="2" Grid.Column="3" VerticalAlignment="Center" Style="{StaticResource SubText}" />
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <Button x:Name="SaveLimits" Content="Save limits" Click="SaveLimits_Click" />
+                        <TextBlock x:Name="LimitStatus" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource SubText}" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                               Text="Leave empty or 0 for no limit. You get an alert at 80% and at 100%. Counts all traffic (download and upload) in local time." />
                 </StackPanel>
             </Border>
 

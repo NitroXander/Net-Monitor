@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using NetMonitor.Core;
@@ -28,6 +29,7 @@ public sealed class ServiceClient : IDisposable
                     if (_pipe is not { IsConnected: true })
                         await ConnectAsync(cancel);
 
+                    request.IdleSeconds = UserIdleSeconds();
                     await _writer!.WriteLineAsync(JsonSerializer.Serialize(request, ProtocolJson.Default.Request));
                     await _writer.FlushAsync(cancel);
                     var line = await _reader!.ReadLineAsync(cancel) ?? throw new IOException("Pipe closed");
@@ -80,6 +82,25 @@ public sealed class ServiceClient : IDisposable
         _writer = null;
         _pipe = null;
     }
+
+    /// <summary>Seconds since the last mouse or keyboard input in this session, so the service can spot uploads while the user is away.</summary>
+    private static int UserIdleSeconds()
+    {
+        var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        if (!GetLastInputInfo(ref info))
+            return -1;
+        return (int)(unchecked((uint)Environment.TickCount - info.Time) / 1000);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInputInfo
+    {
+        public uint Size;
+        public uint Time;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LastInputInfo info);
 
     public void Dispose() => Reset();
 }

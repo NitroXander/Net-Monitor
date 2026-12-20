@@ -31,7 +31,22 @@ internal sealed class MonitorEngine : IDisposable
     private readonly long _learningUntil;
 
     private KernelNetworkTrace? _trace;
+    private DnsClientTrace? _dns;
     private Dictionary<FlowKey, Counter> _spare = new(256);
+
+    // Idle upload detection: outbound bytes per app in the current one-minute window.
+    private const int IdleSecondsForAlert = 300;
+    private const long IdleUploadBytes = 20L * 1024 * 1024;
+    private readonly Dictionary<string, (AppIdentity App, long Out)> _windowOut = new();
+    private readonly Dictionary<string, long> _lastIdleAlert = new();
+    private long _windowStart;
+    private volatile int _idleSeconds = -1;
+    private long _idleReportedAt;
+
+    // Unusual traffic and data limits are checked periodically off the tick thread.
+    private long _lastBaselineCheck;
+    private long _lastLimitCheck;
+    private int _checking;
     private Task? _loop;
     private long _seq;
     private long _pendingMinute;
@@ -71,8 +86,50 @@ internal sealed class MonitorEngine : IDisposable
                 CaptureError = ex.Message;
                 Log.Error("Network capture unavailable", ex);
             }
+
+            try
+            {
+                _dns = new DnsClientTrace();
+                _dns.Start();
+                Log.Info("DNS client trace started");
+            }
+            catch (Exception ex)
+            {
+                _dns = null;
+                Log.Error("DNS names unavailable", ex);
+            }
         }
         _loop = Task.Run(LoopAsync);
+    }
+
+    /// <summary>Called when the UI reports how long the user has been away from mouse and keyboard.</summary>
+    public void ReportIdle(int seconds)
+    {
+        if (seconds < 0)
+            return;
+        _idleSeconds = seconds;
+        Interlocked.Exchange(ref _idleReportedAt, ByteFormat.UnixNow());
+    }
+
+    /// <summary>Traffic so far today and this month, local time.</summary>
+    public DataUsageInfo DataUsage()
+    {
+        var (dayStart, monthStart) = PeriodStarts();
+        var nowMinute = ByteFormat.UnixNow() / 60 + 1;
+        return new DataUsageInfo
+        {
+            Today = _store.TotalBytes(dayStart / 60, nowMinute),
+            Month = _store.TotalBytes(monthStart / 60, nowMinute),
+        };
+    }
+
+    private static (long DayStart, long MonthStart) PeriodStarts()
+    {
+        var local = DateTime.Now;
+        var day = new DateTimeOffset(local.Date, TimeZoneInfo.Local.GetUtcOffset(local.Date)).ToUnixTimeSeconds();
+        var first = new DateTime(local.Year, local.Month, 1);
+        var month = new DateTimeOffset(first, TimeZoneInfo.Local.GetUtcOffset(first)).ToUnixTimeSeconds();
+        return (day, month);
     }
 
     private async Task LoopAsync()
@@ -124,6 +181,12 @@ internal sealed class MonitorEngine : IDisposable
             traffic!.In += counter.In;
             traffic.Out += counter.Out;
 
+            if (counter.Out > 0)
+            {
+                ref var window = ref CollectionsMarshal.GetValueRefOrAddDefault(_windowOut, app.Key, out _);
+                window = (app, window.Out + counter.Out);
+            }
+
             totalIn += counter.In;
             totalOut += counter.Out;
         }
@@ -148,6 +211,125 @@ internal sealed class MonitorEngine : IDisposable
             _lastPrune = now;
             _store.Prune(now - Math.Max(1, Settings.RetentionDays) * 86400L);
         }
+
+        ApplyDnsUpdates();
+        CheckIdleUpload(now);
+        if (now - _lastLimitCheck >= 60 || now - _lastBaselineCheck >= 300)
+            StartPeriodicChecks(now);
+    }
+
+    private void ApplyDnsUpdates()
+    {
+        if (_dns is null)
+            return;
+        for (var i = 0; i < 500 && _dns.Updates.TryDequeue(out var update); i++)
+        {
+            if (_hostIdsByIp.TryGetValue(update.Ip, out var hostId))
+                _store.SetHostDomain(hostId, update.Domain);
+        }
+    }
+
+    private void CheckIdleUpload(long now)
+    {
+        if (_windowStart == 0)
+            _windowStart = now;
+        if (now - _windowStart < 60)
+            return;
+        _windowStart = now;
+
+        var idle = now - Interlocked.Read(ref _idleReportedAt) <= 15 && _idleSeconds >= IdleSecondsForAlert;
+        if (idle && Settings.AlertIdleUpload)
+        {
+            foreach (var (key, (app, bytes)) in _windowOut)
+            {
+                if (bytes < IdleUploadBytes || app.Path is null)
+                    continue;
+                if (_lastIdleAlert.TryGetValue(key, out var last) && now - last < 1800)
+                    continue;
+                _lastIdleAlert[key] = now;
+                _store.AddAlert(AlertKinds.IdleUpload, $"{app.Name} uploaded {ByteFormat.Size(bytes)} while you were away",
+                    $"In the last minute, after {_idleSeconds / 60} minutes without mouse or keyboard input. {app.Path}", key);
+            }
+        }
+        _windowOut.Clear();
+    }
+
+    private void StartPeriodicChecks(long now)
+    {
+        if (Interlocked.Exchange(ref _checking, 1) == 1)
+            return;
+        var limits = now - _lastLimitCheck >= 60;
+        var baselines = now - _lastBaselineCheck >= 300;
+        if (limits)
+            _lastLimitCheck = now;
+        if (baselines)
+            _lastBaselineCheck = now;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (limits)
+                    CheckDataLimits();
+                if (baselines && Settings.AlertUnusualTraffic)
+                    CheckUnusualTraffic(now);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Periodic checks failed", ex);
+            }
+            finally
+            {
+                Volatile.Write(ref _checking, 0);
+            }
+        });
+    }
+
+    private void CheckDataLimits()
+    {
+        var settings = Settings;
+        if (settings.DailyLimitMb <= 0 && settings.MonthlyLimitMb <= 0)
+            return;
+        var usage = DataUsage();
+        var today = DateTime.Now;
+        Check("day", today.ToString("yyyy-MM-dd"), "today's", usage.Today, settings.DailyLimitMb);
+        Check("month", today.ToString("yyyy-MM"), "this month's", usage.Month, settings.MonthlyLimitMb);
+
+        void Check(string kind, string period, string label, long used, long limitMb)
+        {
+            if (limitMb <= 0)
+                return;
+            var limit = limitMb * 1024 * 1024;
+            var level = used >= limit ? 100 : used >= limit * 8 / 10 ? 80 : 0;
+            if (level == 0)
+                return;
+            var state = $"{period}:{level}";
+            var previous = _store.GetState("limit." + kind);
+            if (previous is not null && previous.StartsWith(period + ":", StringComparison.Ordinal) &&
+                int.TryParse(previous[(period.Length + 1)..], out var reached) && reached >= level)
+                return;
+            _store.SetState("limit." + kind, state);
+            var title = level == 100
+                ? $"You have reached {label} data limit ({ByteFormat.Size(limit)})"
+                : $"You have used 80% of {label} data limit";
+            _store.AddAlert(AlertKinds.DataLimit, title, $"{ByteFormat.Size(used)} of {ByteFormat.Size(limit)} used.", null);
+        }
+    }
+
+    private void CheckUnusualTraffic(long now)
+    {
+        const long minimumBytes = 200L * 1024 * 1024;
+        const double factor = 5;
+        var day = DateTime.Now.ToString("yyyy-MM-dd");
+        foreach (var (key, name, path, lastHour, average) in _store.AppBaselines(now / 60, 14))
+        {
+            if (lastHour < minimumBytes || (average > 0 ? lastHour < average * factor : lastHour < minimumBytes * 2.5))
+                continue;
+            if (_store.GetState("unusual." + key) == day)
+                continue;
+            _store.SetState("unusual." + key, day);
+            var usual = average > 0 ? $"It usually uses about {ByteFormat.Size((long)average)} in an active hour." : "It rarely uses the network.";
+            _store.AddAlert(AlertKinds.Unusual, $"{name} used {ByteFormat.Size(lastHour)} in the last hour", $"{usual} {path}", key);
+        }
     }
 
     private void Flush()
@@ -167,9 +349,41 @@ internal sealed class MonitorEngine : IDisposable
         id = _store.InsertApp(app, now);
         _appIds[app.Key] = id;
 
-        if (app.Path is not null && Settings.AlertOnNewApp && now >= _learningUntil)
-            _store.AddAlert("newApp", $"{app.Name} accessed the network for the first time", app.Path, app.Key);
+        if (app.Path is null || now < _learningUntil)
+            return id;
+        if (Settings.AskToConnect && !IsSystemPath(app.Path))
+        {
+            var path = app.Path;
+            _store.SetBlocked(app.Key, true);
+            _store.AddAlert(AlertKinds.AskToConnect, $"{app.Name} wants to use the network",
+                $"It was blocked until you allow it. {path}", app.Key);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    Firewall.FirewallManager.SetBlocked(path, true);
+                    Log.Info($"Lockdown: blocked new app {path}");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Lockdown could not block {path}", ex);
+                    _store.SetBlocked(app.Key, false);
+                }
+            });
+        }
+        else if (Settings.AlertOnNewApp)
+        {
+            _store.AddAlert(AlertKinds.NewApp, $"{app.Name} accessed the network for the first time", app.Path, app.Key);
+        }
         return id;
+    }
+
+    /// <summary>Windows components are never auto-blocked: blocking a new system binary could break updates or networking.</summary>
+    private static bool IsSystemPath(string path)
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        return path.StartsWith(windows + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+               path.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
     }
 
     private long EnsureHost(FlowKey flow)
@@ -186,6 +400,8 @@ internal sealed class MonitorEngine : IDisposable
             _hosts.Enqueue(id, ip);
             if (_geo.Lookup(address) is { } country)
                 _store.SetHostCountry(id, country);
+            if (_dns?.DomainOf(ip) is { } domain)
+                _store.SetHostDomain(id, domain);
         }
         if (_hostIdsByAddress.Count > 100_000)
             _hostIdsByAddress.Clear();
@@ -213,6 +429,7 @@ internal sealed class MonitorEngine : IDisposable
     public void Dispose()
     {
         _trace?.Dispose();
+        _dns?.Dispose();
         _cts.Cancel();
         try
         {

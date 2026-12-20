@@ -19,6 +19,8 @@ internal sealed class ServiceRuntime : IDisposable
     private readonly HostResolver _hosts;
     private readonly GeoIpDatabase _geo;
     private readonly PipeServer _pipe;
+    private readonly string _dataDirectory;
+    private SystemWatcher? _watcher;
 
     public MonitorEngine Engine { get; }
 
@@ -26,6 +28,7 @@ internal sealed class ServiceRuntime : IDisposable
     {
         dataDirectory ??= DataDirectory;
         Directory.CreateDirectory(dataDirectory);
+        _dataDirectory = dataDirectory;
         _store = new UsageStore(Path.Combine(dataDirectory, "netmonitor.db"));
         _hosts = new HostResolver(_store) { Enabled = resolveHostNames };
         _geo = new GeoIpDatabase(dataDirectory);
@@ -39,6 +42,8 @@ internal sealed class ServiceRuntime : IDisposable
         Engine.Start(capture);
         if (servePipe)
             _pipe.Start();
+        if (capture)
+            _watcher = new SystemWatcher(_store, _dataDirectory, () => Engine.Settings.AlertSystemChanges);
         _ = Task.Run(ReconcileBlockedApps);
         if (_geo.Available)
         {
@@ -91,10 +96,13 @@ internal sealed class ServiceRuntime : IDisposable
 
     private async Task<Response> HandleAsync(Request request, CancellationToken cancel)
     {
+        Engine.ReportIdle(request.IdleSeconds);
         switch (request.Op)
         {
             case Ops.Live:
                 return new Response { Live = Engine.GetLive(request.Since) };
+            case Ops.DataUsage:
+                return new Response { DataUsage = Engine.DataUsage() };
             case Ops.Apps:
                 return new Response { Apps = _store.Apps() };
             case Ops.Series:
@@ -130,6 +138,8 @@ internal sealed class ServiceRuntime : IDisposable
                 return new Response { Starts = _store.AppStarts(request.From, request.To, Math.Max(5, request.BucketSeconds / 60)) };
             case Ops.SetSettings when request.Settings is { } settings:
                 settings.RetentionDays = Math.Clamp(settings.RetentionDays, 1, 3650);
+                settings.DailyLimitMb = Math.Clamp(settings.DailyLimitMb, 0, 100_000_000);
+                settings.MonthlyLimitMb = Math.Clamp(settings.MonthlyLimitMb, 0, 100_000_000);
                 _store.SaveSettings(settings);
                 Engine.Settings = settings;
                 return new Response { Settings = settings };
@@ -141,6 +151,7 @@ internal sealed class ServiceRuntime : IDisposable
     public void Dispose()
     {
         _pipe.Dispose();
+        _watcher?.Dispose();
         Engine.Dispose();
         _hosts.Dispose();
         _geo.Dispose();

@@ -71,6 +71,13 @@ public partial class App : Application
         _window.Activate();
     }
 
+    private static async Task SetBlockedAsync(string appKey, bool blocked)
+    {
+        var response = await Service.SendAsync(new Request { Op = Ops.SetBlocked, AppKey = appKey, Flag = blocked });
+        if (!response.Ok)
+            Toasts.Show("Could not change the firewall rule", response.Error ?? "", appKey);
+    }
+
     private async Task PollAlertsAsync()
     {
         var response = await Service.SendAsync(new Request { Op = Ops.Alerts, Since = Math.Max(0, _lastAlertId) });
@@ -80,7 +87,18 @@ public partial class App : Application
         if (_lastAlertId >= 0)
         {
             foreach (var alert in alerts.OrderBy(a => a.Id).TakeLast(4))
-                Toasts.Show(alert.Title, alert.Detail, alert.AppKey);
+            {
+                if (alert.Kind == AlertKinds.AskToConnect && alert.AppKey is { } key)
+                {
+                    Toasts.Show(alert.Title, alert.Detail, key,
+                        new ToastAction("Allow", () => _ = SetBlockedAsync(key, false), Primary: true),
+                        new ToastAction("Keep blocked", () => { }));
+                }
+                else
+                {
+                    Toasts.Show(alert.Title, alert.Detail, alert.AppKey);
+                }
+            }
         }
         if (alerts.Count > 0)
             _lastAlertId = Math.Max(_lastAlertId, alerts.Max(a => a.Id));

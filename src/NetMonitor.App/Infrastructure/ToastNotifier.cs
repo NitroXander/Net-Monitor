@@ -14,6 +14,8 @@ namespace NetMonitor.App.Infrastructure;
 /// Stacked, self-dismissing notification cards in the bottom-right corner of the work area.
 /// The host window exists only while at least one card is on screen.
 /// </summary>
+public sealed record ToastAction(string Label, Action Run, bool Primary = false);
+
 public sealed class ToastNotifier
 {
     private const int MaxVisible = 4;
@@ -23,10 +25,10 @@ public sealed class ToastNotifier
 
     public ToastNotifier(Action onClick) => _onClick = onClick;
 
-    public void Show(string title, string detail, string? iconPath)
+    public void Show(string title, string detail, string? iconPath, params ToastAction[] actions)
     {
         _window ??= CreateWindow();
-        var card = new ToastCard(title, detail, IconCache.Get(iconPath) ?? AppIcon.Image, _onClick);
+        var card = new ToastCard(title, detail, IconCache.Get(iconPath) ?? AppIcon.Image, _onClick, actions);
         card.Removed += () =>
         {
             _window?.Stack.Children.Remove(card);
@@ -103,10 +105,12 @@ internal sealed class ToastWindow : Window
 internal sealed class ToastCard : Border
 {
     private static readonly TimeSpan HoldTime = TimeSpan.FromSeconds(7);
+    private static readonly TimeSpan ActionHoldTime = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan HoldAfterHover = TimeSpan.FromSeconds(3);
     private static readonly Duration FadeTime = TimeSpan.FromSeconds(1.8);
 
     private readonly DispatcherTimer _hold = new();
+    private readonly TimeSpan _holdTime;
     private readonly TranslateTransform _slide = new();
     private readonly ScaleTransform _collapse = new(1, 1);
     private readonly Border _card;
@@ -116,8 +120,9 @@ internal sealed class ToastCard : Border
 
     public bool IsLeaving { get; private set; }
 
-    public ToastCard(string title, string detail, ImageSource icon, Action onClick)
+    public ToastCard(string title, string detail, ImageSource icon, Action onClick, IReadOnlyList<ToastAction> actions)
     {
+        _holdTime = actions.Count > 0 ? ActionHoldTime : HoldTime;
         Padding = new Thickness(0, 0, 0, 10);
         LayoutTransform = _collapse;
 
@@ -156,6 +161,27 @@ internal sealed class ToastCard : Border
             FontSize = 10.5,
             Margin = new Thickness(0, 4, 0, 0),
         });
+        if (actions.Count > 0)
+        {
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+            foreach (var action in actions)
+            {
+                var button = new Button { Content = action.Label, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(14, 5, 14, 5) };
+                if (action.Primary)
+                {
+                    button.Background = (Brush)res["AccentBrush"];
+                    button.Foreground = Brushes.White;
+                }
+                button.Click += (_, e) =>
+                {
+                    e.Handled = true;
+                    action.Run();
+                    Dismiss(fast: true);
+                };
+                buttons.Children.Add(button);
+            }
+            text.Children.Add(buttons);
+        }
 
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -202,7 +228,7 @@ internal sealed class ToastCard : Border
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         _card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(250)));
         _slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(80, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
-        StartHold(HoldTime);
+        StartHold(_holdTime);
     }
 
     public void Dismiss(bool fast)

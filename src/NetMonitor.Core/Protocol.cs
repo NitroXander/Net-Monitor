@@ -24,6 +24,7 @@ public static class Ops
     public const string GeoDownload = "geoDownload";
     public const string Map = "map";
     public const string AppStarts = "appStarts";
+    public const string DataUsage = "dataUsage";
 }
 
 public sealed class Request
@@ -37,6 +38,8 @@ public sealed class Request
     public string? Path { get; set; }
     public bool Flag { get; set; }
     public ServiceSettings? Settings { get; set; }
+    /// <summary>Sent with every request: seconds since the user last touched mouse or keyboard (-1 = unknown).</summary>
+    public int IdleSeconds { get; set; } = -1;
 }
 
 public sealed class Response
@@ -53,6 +56,7 @@ public sealed class Response
     public GeoInfo? Geo { get; set; }
     public List<MapRow>? Map { get; set; }
     public List<AppStart>? Starts { get; set; }
+    public DataUsageInfo? DataUsage { get; set; }
 
     public static Response Fail(string error) => new() { Ok = false, Error = error };
 }
@@ -153,6 +157,33 @@ public sealed class ServiceSettings
 {
     public bool AlertOnNewApp { get; set; } = true;
     public int RetentionDays { get; set; } = 90;
+    /// <summary>Lockdown: block apps the first time they use the network until the user allows them.</summary>
+    public bool AskToConnect { get; set; }
+    public bool AlertIdleUpload { get; set; } = true;
+    public bool AlertUnusualTraffic { get; set; } = true;
+    public bool AlertSystemChanges { get; set; } = true;
+    /// <summary>Data caps in megabytes; 0 = no limit.</summary>
+    public long DailyLimitMb { get; set; }
+    public long MonthlyLimitMb { get; set; }
+}
+
+/// <summary>Kinds of <see cref="AlertInfo.Kind"/> the UI treats specially.</summary>
+public static class AlertKinds
+{
+    public const string NewApp = "newApp";
+    public const string AskToConnect = "askToConnect";
+    public const string IdleUpload = "idleUpload";
+    public const string Unusual = "unusual";
+    public const string DataLimit = "dataLimit";
+    public const string Startup = "startup";
+    public const string Hosts = "hosts";
+}
+
+/// <summary>Traffic so far in the current day and month (local time), for the data limit display.</summary>
+public sealed class DataUsageInfo
+{
+    public long Today { get; set; }
+    public long Month { get; set; }
 }
 
 [JsonSourceGenerationOptions(
