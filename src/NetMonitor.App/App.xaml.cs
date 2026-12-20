@@ -1,0 +1,119 @@
+﻿using System.Runtime;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Threading;
+using NetMonitor.App.Infrastructure;
+using NetMonitor.Core;
+
+namespace NetMonitor.App;
+
+public partial class App : Application
+{
+    private const string MutexName = "NetMonitor.App.Singleton";
+    private const string ShowEventName = "NetMonitor.App.Show";
+
+    public static ServiceClient Service { get; } = new();
+    public static LiveStore Live { get; } = new();
+    public static ToastNotifier Toasts { get; } = new(() => ((App)Current).ShowMainWindow());
+
+    private Mutex? _mutex;
+    private EventWaitHandle? _showSignal;
+    private TrayIcon? _tray;
+    private MainWindow? _window;
+    private readonly DispatcherTimer _alertTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private long _lastAlertId = -1;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _mutex = new Mutex(true, MutexName, out var isFirstInstance);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        if (!isFirstInstance)
+        {
+            _showSignal.Set();
+            Shutdown();
+            return;
+        }
+
+        ThemeManager.Load();
+        ThreadPool.RegisterWaitForSingleObject(_showSignal,
+            (_, _) => Dispatcher.BeginInvoke(ShowMainWindow), null, Timeout.Infinite, executeOnlyOnce: false);
+
+        _tray = new TrayIcon(ShowMainWindow, ExitApplication);
+        _alertTimer.Tick += async (_, _) => await PollAlertsAsync();
+        _alertTimer.Start();
+        _ = PollAlertsAsync();
+
+        if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
+            ShowMainWindow();
+    }
+
+    public void ShowMainWindow()
+    {
+        if (_window is null)
+        {
+            _window = new MainWindow();
+            _window.Closed += (_, _) =>
+            {
+                _window = null;
+                Live.Stop();
+                IconCache.Clear();
+                TrimMemory();
+            };
+            Live.Start();
+            _window.Show();
+        }
+
+        if (_window.WindowState == WindowState.Minimized)
+            _window.WindowState = WindowState.Normal;
+        _window.Activate();
+    }
+
+    private async Task PollAlertsAsync()
+    {
+        var response = await Service.SendAsync(new Request { Op = Ops.Alerts, Since = Math.Max(0, _lastAlertId) });
+        if (!response.Ok || response.Alerts is not { } alerts)
+            return;
+
+        if (_lastAlertId >= 0)
+        {
+            foreach (var alert in alerts.OrderBy(a => a.Id).TakeLast(4))
+                Toasts.Show(alert.Title, alert.Detail, alert.AppKey);
+        }
+        if (alerts.Count > 0)
+            _lastAlertId = Math.Max(_lastAlertId, alerts.Max(a => a.Id));
+        else if (_lastAlertId < 0)
+            _lastAlertId = 0;
+    }
+
+    public void ExitApplication()
+    {
+        _alertTimer.Stop();
+        Toasts.CloseAll();
+        _tray?.Dispose();
+        _tray = null;
+        _window?.Close();
+        Service.Dispose();
+        Shutdown();
+    }
+
+    /// <summary>Releases UI memory once the window is gone so the tray-only footprint stays small.</summary>
+    private static void TrimMemory()
+    {
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        SetProcessWorkingSetSize(System.Diagnostics.Process.GetCurrentProcess().Handle, -1, -1);
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetProcessWorkingSetSize(IntPtr process, nint minimum, nint maximum);
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _tray?.Dispose();
+        _mutex?.Dispose();
+        base.OnExit(e);
+    }
+}

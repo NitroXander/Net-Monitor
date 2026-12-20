@@ -1,0 +1,195 @@
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
+
+namespace NetMonitor.Service.Firewall;
+
+/// <summary>
+/// Blocks applications with Windows Firewall rules (inbound and outbound) through the INetFwPolicy2 COM API.
+/// Uses source-generated COM interop so it works under NativeAOT and needs no helper processes.
+/// </summary>
+internal static partial class FirewallManager
+{
+    private const string RulePrefix = "NetMonitor Block";
+    private const int NET_FW_ACTION_BLOCK = 0;
+    private const int NET_FW_RULE_DIR_IN = 1;
+    private const int NET_FW_RULE_DIR_OUT = 2;
+    private const int NET_FW_PROFILE2_ALL = 0x7FFFFFFF;
+    private const uint COINIT_MULTITHREADED = 0x0;
+    private const uint CLSCTX_INPROC_SERVER = 0x1;
+
+    private static readonly Guid NetFwPolicy2Clsid = new("E2B3C97F-6AE1-41AC-817A-F6F92166D7DD");
+    private static readonly Guid NetFwRuleClsid = new("2C5BC43E-3369-4C33-AB0C-BE9469677AF4");
+    private static readonly StrategyBasedComWrappers ComWrappers = new();
+
+    public static void SetBlocked(string programPath, bool blocked)
+    {
+        if (!File.Exists(programPath))
+            throw new FileNotFoundException("Application not found", programPath);
+
+        var rules = GetRules();
+        var outName = OutRuleName(programPath);
+        var inName = InRuleName(programPath);
+        RemoveAll(rules, outName);
+        RemoveAll(rules, inName);
+        if (!blocked)
+            return;
+
+        rules.Add(NewRule(outName, programPath, NET_FW_RULE_DIR_OUT));
+        rules.Add(NewRule(inName, programPath, NET_FW_RULE_DIR_IN));
+    }
+
+    /// <summary>True when NetMonitor's outbound block rule for the program exists in Windows Firewall.</summary>
+    public static bool IsBlocked(string programPath)
+    {
+        try
+        {
+            GetRules().Item(OutRuleName(programPath));
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or COMException)
+        {
+            return false;
+        }
+    }
+
+    private static INetFwRules GetRules()
+    {
+        CoInitializeEx(IntPtr.Zero, COINIT_MULTITHREADED);
+        return Create<INetFwPolicy2>(NetFwPolicy2Clsid, typeof(INetFwPolicy2).GUID).get_Rules();
+    }
+
+    private static string OutRuleName(string programPath) => $"{RulePrefix} (out) - {programPath}";
+
+    private static string InRuleName(string programPath) => $"{RulePrefix} (in) - {programPath}";
+
+    private static INetFwRule NewRule(string name, string programPath, int direction)
+    {
+        var rule = Create<INetFwRule>(NetFwRuleClsid, typeof(INetFwRule).GUID);
+        rule.put_Name(name);
+        rule.put_Description("Created by NetMonitor");
+        rule.put_ApplicationName(programPath);
+        rule.put_Direction(direction);
+        rule.put_Action(NET_FW_ACTION_BLOCK);
+        rule.put_Profiles(NET_FW_PROFILE2_ALL);
+        rule.put_Grouping("NetMonitor");
+        rule.put_Enabled(-1);
+        return rule;
+    }
+
+    private static void RemoveAll(INetFwRules rules, string name)
+    {
+        // Remove() deletes one matching rule per call and does not fail when none exists.
+        for (var i = 0; i < 16; i++)
+        {
+            var before = rules.get_Count();
+            rules.Remove(name);
+            if (rules.get_Count() == before)
+                return;
+        }
+    }
+
+    private static T Create<T>(Guid clsid, Guid iid)
+    {
+        var hr = CoCreateInstance(clsid, IntPtr.Zero, CLSCTX_INPROC_SERVER, iid, out var pointer);
+        Marshal.ThrowExceptionForHR(hr);
+        try
+        {
+            return (T)ComWrappers.GetOrCreateObjectForComInstance(pointer, CreateObjectFlags.UniqueInstance);
+        }
+        finally
+        {
+            Marshal.Release(pointer);
+        }
+    }
+
+    [LibraryImport("ole32.dll")]
+    private static partial int CoInitializeEx(IntPtr reserved, uint coInit);
+
+    [LibraryImport("ole32.dll")]
+    private static partial int CoCreateInstance(in Guid clsid, IntPtr outer, uint context, in Guid iid, out IntPtr instance);
+}
+
+// The firewall interfaces derive from IDispatch; the four placeholder methods occupy its vtable slots.
+// Only members that are called have real signatures, but every slot up to the last used one must be declared in order.
+
+[GeneratedComInterface]
+[Guid("98325047-C671-4174-8D81-DEFCD3F03186")]
+internal partial interface INetFwPolicy2
+{
+    void GetTypeInfoCount();
+    void GetTypeInfo();
+    void GetIDsOfNames();
+    void Invoke();
+    void get_CurrentProfileTypes();
+    void get_FirewallEnabled();
+    void put_FirewallEnabled();
+    void get_ExcludedInterfaces();
+    void put_ExcludedInterfaces();
+    void get_BlockAllInboundTraffic();
+    void put_BlockAllInboundTraffic();
+    void get_NotificationsDisabled();
+    void put_NotificationsDisabled();
+    void get_UnicastResponsesToMulticastBroadcastDisabled();
+    void put_UnicastResponsesToMulticastBroadcastDisabled();
+    INetFwRules get_Rules();
+}
+
+[GeneratedComInterface]
+[Guid("9C4C6277-5027-441E-AFAE-CA1F542DA009")]
+internal partial interface INetFwRules
+{
+    void GetTypeInfoCount();
+    void GetTypeInfo();
+    void GetIDsOfNames();
+    void Invoke();
+    int get_Count();
+    void Add(INetFwRule rule);
+    void Remove([MarshalAs(UnmanagedType.BStr)] string name);
+    INetFwRule Item([MarshalAs(UnmanagedType.BStr)] string name);
+}
+
+[GeneratedComInterface]
+[Guid("AF230D27-BABA-4E42-ACED-F524F22CFCE2")]
+internal partial interface INetFwRule
+{
+    void GetTypeInfoCount();
+    void GetTypeInfo();
+    void GetIDsOfNames();
+    void Invoke();
+    void get_Name();
+    void put_Name([MarshalAs(UnmanagedType.BStr)] string value);
+    void get_Description();
+    void put_Description([MarshalAs(UnmanagedType.BStr)] string value);
+    void get_ApplicationName();
+    void put_ApplicationName([MarshalAs(UnmanagedType.BStr)] string value);
+    void get_ServiceName();
+    void put_ServiceName();
+    void get_Protocol();
+    void put_Protocol();
+    void get_LocalPorts();
+    void put_LocalPorts();
+    void get_RemotePorts();
+    void put_RemotePorts();
+    void get_LocalAddresses();
+    void put_LocalAddresses();
+    void get_RemoteAddresses();
+    void put_RemoteAddresses();
+    void get_IcmpTypesAndCodes();
+    void put_IcmpTypesAndCodes();
+    void get_Direction();
+    void put_Direction(int value);
+    void get_Interfaces();
+    void put_Interfaces();
+    void get_InterfaceTypes();
+    void put_InterfaceTypes();
+    void get_Enabled();
+    void put_Enabled(short value);
+    void get_Grouping();
+    void put_Grouping([MarshalAs(UnmanagedType.BStr)] string value);
+    void get_Profiles();
+    void put_Profiles(int value);
+    void get_EdgeTraversal();
+    void put_EdgeTraversal();
+    void get_Action();
+    void put_Action(int value);
+}

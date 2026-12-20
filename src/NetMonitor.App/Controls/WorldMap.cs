@@ -1,0 +1,221 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using NetMonitor.App.Infrastructure;
+using NetMonitor.Core;
+
+namespace NetMonitor.App.Controls;
+
+public sealed record MapApp(string Name, string? Path, long Bytes);
+
+public sealed record CountryBubble(CountryInfo Country, long In, long Out, IReadOnlyList<MapApp> Apps)
+{
+    public long Total => In + Out;
+}
+
+/// <summary>
+/// Equirectangular world map with one bubble per country (area ~ traffic, colour ~ download/upload mix).
+/// The land geometry is built once in normalised coordinates and reused for every render.
+/// </summary>
+public sealed class WorldMap : FrameworkElement
+{
+    private const double AspectRatio = 360.0 / (WorldData.MaxLat - WorldData.MinLat);
+    private const int TooltipApps = 6;
+
+    private static readonly Typeface Font = new("Segoe UI");
+    private static readonly Typeface BoldFont = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static Geometry? s_land;
+
+    private IReadOnlyList<CountryBubble> _bubbles = [];
+    private readonly List<(CountryBubble Bubble, Point Center, double Radius)> _placed = new();
+    private Point? _mouse;
+    private string? _selected;
+
+    public event Action<string?>? CountryClicked;
+
+    public WorldMap()
+    {
+        Loaded += (_, _) => ThemeManager.Changed += InvalidateVisual;
+        Unloaded += (_, _) => ThemeManager.Changed -= InvalidateVisual;
+    }
+
+    public string? SelectedCountry
+    {
+        get => _selected;
+        set
+        {
+            _selected = value;
+            InvalidateVisual();
+        }
+    }
+
+    public void SetData(IReadOnlyList<CountryBubble> bubbles)
+    {
+        _bubbles = bubbles;
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        _mouse = e.GetPosition(this);
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        _mouse = null;
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        var hit = HitTest(e.GetPosition(this));
+        CountryClicked?.Invoke(hit?.Bubble.Country.Code);
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var size = RenderSize;
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(size));
+        if (size.Width < 50 || size.Height < 50)
+            return;
+
+        var palette = ChartPalette.Current;
+        var map = MapRect(size);
+        var transform = new MatrixTransform(map.Width, 0, 0, map.Height, map.Left, map.Top);
+        transform.Freeze();
+        dc.PushTransform(transform);
+        var border = new Pen(palette.MapBorder, 0.8 / map.Width);
+        border.Freeze();
+        dc.DrawGeometry(palette.MapLand, border, Land);
+        dc.Pop();
+        var selectedPen = new Pen(palette.Text, 2);
+        selectedPen.Freeze();
+
+        _placed.Clear();
+        var max = Math.Max(1, _bubbles.Count == 0 ? 1 : _bubbles.Max(b => b.Total));
+        var maxRadius = Math.Clamp(map.Width / 28, 14, 34);
+        foreach (var bubble in _bubbles.OrderByDescending(b => b.Total))
+        {
+            var center = Project(map, bubble.Country.Lat, bubble.Country.Lon);
+            var radius = 4 + (maxRadius - 4) * Math.Sqrt(bubble.Total / (double)max);
+            _placed.Add((bubble, center, radius));
+
+            var color = Mix(palette.In, palette.Out, bubble.Total == 0 ? 0 : bubble.Out / (double)bubble.Total);
+            var fill = new SolidColorBrush(Color.FromArgb(0x80, color.R, color.G, color.B));
+            fill.Freeze();
+            var stroke = new Pen(new SolidColorBrush(color), 1.5);
+            stroke.Freeze();
+            dc.DrawEllipse(fill, stroke, center, radius, radius);
+            if (bubble.Country.Code.Equals(_selected, StringComparison.OrdinalIgnoreCase))
+                dc.DrawEllipse(null, selectedPen, center, radius + 3, radius + 3);
+        }
+
+        if (_mouse is { } mouse && HitTest(mouse) is { } hit)
+            DrawTooltip(dc, hit.Bubble, hit.Center, hit.Radius, size, palette);
+    }
+
+    private (CountryBubble Bubble, Point Center, double Radius)? HitTest(Point point)
+    {
+        // Smallest bubble first so small countries inside large bubbles stay reachable.
+        foreach (var placed in _placed.OrderBy(p => p.Radius))
+        {
+            if ((placed.Center - point).Length <= placed.Radius + 3)
+                return placed;
+        }
+        return null;
+    }
+
+    private void DrawTooltip(DrawingContext dc, CountryBubble bubble, Point center, double radius, Size size, ChartPalette palette)
+    {
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var title = Text(bubble.Country.Name, 13, palette.Text, dpi, BoldFont);
+        var totals = Text($"\u2193 {ByteFormat.Size(bubble.In)}    \u2191 {ByteFormat.Size(bubble.Out)}", 12, palette.Text, dpi);
+        var apps = bubble.Apps.Take(TooltipApps)
+            .Select(a => (App: a, Name: Text(a.Name, 12, palette.Text, dpi), Size: Text(ByteFormat.Size(a.Bytes), 11, palette.SubText, dpi)))
+            .ToList();
+        var more = bubble.Apps.Count > TooltipApps ? Text($"+{bubble.Apps.Count - TooltipApps} more apps", 11, palette.SubText, dpi) : null;
+
+        const double pad = 12, row = 22, iconSize = 16;
+        var width = Math.Max(title.Width, totals.Width);
+        foreach (var a in apps)
+            width = Math.Max(width, iconSize + 8 + a.Name.Width + 16 + a.Size.Width);
+        width = Math.Min(width, 360) + pad * 2;
+        var height = pad + title.Height + 4 + totals.Height + 8 + apps.Count * row + (more?.Height ?? 0) + pad;
+
+        var left = center.X + radius + 10;
+        if (left + width > size.Width)
+            left = center.X - radius - 10 - width;
+        var top = Math.Clamp(center.Y - height / 2, 4, Math.Max(4, size.Height - height - 4));
+        dc.DrawRoundedRectangle(palette.Tip, null, new Rect(left, top, width, height), 10, 10);
+
+        var y = top + pad;
+        dc.DrawText(title, new Point(left + pad, y));
+        y += title.Height + 4;
+        dc.DrawText(totals, new Point(left + pad, y));
+        y += totals.Height + 8;
+        foreach (var (app, name, bytes) in apps)
+        {
+            if (IconCache.Get(app.Path) is { } icon)
+                dc.DrawImage(icon, new Rect(left + pad, y + 2, iconSize, iconSize));
+            name.MaxTextWidth = Math.Max(10, width - pad * 2 - iconSize - 8 - bytes.Width - 16);
+            name.Trimming = TextTrimming.CharacterEllipsis;
+            name.MaxLineCount = 1;
+            dc.DrawText(name, new Point(left + pad + iconSize + 8, y + 1));
+            dc.DrawText(bytes, new Point(left + width - pad - bytes.Width, y + 2));
+            y += row;
+        }
+        if (more is not null)
+            dc.DrawText(more, new Point(left + pad, y));
+    }
+
+    private static Rect MapRect(Size size)
+    {
+        var width = Math.Min(size.Width, size.Height * AspectRatio);
+        var height = width / AspectRatio;
+        return new Rect((size.Width - width) / 2, (size.Height - height) / 2, width, height);
+    }
+
+    private static Point Project(Rect map, double lat, double lon) =>
+        new(map.Left + (lon + 180) / 360 * map.Width,
+            map.Top + (WorldData.MaxLat - Math.Clamp(lat, WorldData.MinLat, WorldData.MaxLat)) / (WorldData.MaxLat - WorldData.MinLat) * map.Height);
+
+    /// <summary>Land polygons in a unit square (x: longitude, y: latitude top-down).</summary>
+    private static Geometry Land
+    {
+        get
+        {
+            if (s_land is not null)
+                return s_land;
+            var geometry = new StreamGeometry { FillRule = FillRule.Nonzero };
+            using (var ctx = geometry.Open())
+            {
+                foreach (var ring in WorldData.Rings)
+                {
+                    ctx.BeginFigure(Unit(ring[0]), isFilled: true, isClosed: true);
+                    for (var i = 1; i < ring.Length; i++)
+                        ctx.LineTo(Unit(ring[i]), isStroked: true, isSmoothJoin: false);
+                }
+            }
+            geometry.Freeze();
+            return s_land = geometry;
+        }
+    }
+
+    private static Point Unit(Point lonLat) =>
+        new((lonLat.X + 180) / 360,
+            (WorldData.MaxLat - Math.Clamp(lonLat.Y, WorldData.MinLat, WorldData.MaxLat)) / (WorldData.MaxLat - WorldData.MinLat));
+
+    private static Color Mix(Color a, Color b, double t) => Color.FromRgb(
+        (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
+
+    private static FormattedText Text(string text, double size, Brush brush, double dpi, Typeface? typeface = null) =>
+        new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface ?? Font, size, brush, dpi);
+
+    private static T Frozen<T>(T freezable) where T : Freezable
+    {
+        freezable.Freeze();
+        return freezable;
+    }
+}

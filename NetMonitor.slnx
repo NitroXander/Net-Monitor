@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NetMonitor.App/NetMonitor.App.csproj" />
+    <Project Path="src/NetMonitor.Core/NetMonitor.Core.csproj" />
+    <Project Path="src/NetMonitor.Service/NetMonitor.Service.csproj" />
+  </Folder>
+</Solution>

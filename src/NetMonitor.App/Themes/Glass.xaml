@@ -1,0 +1,35 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Drawn over the Windows acrylic backdrop: everything is translucent white over a dark tint. -->
+    <SolidColorBrush x:Key="BgBrush" Color="#7010131F" />
+    <LinearGradientBrush x:Key="PanelBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#2EFFFFFF" Offset="0" />
+        <GradientStop Color="#14FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="Panel2Brush" Color="#2AFFFFFF" />
+    <SolidColorBrush x:Key="LineBrush" Color="#33FFFFFF" />
+    <LinearGradientBrush x:Key="CardBorderBrush" StartPoint="0,0" EndPoint="0.4,1">
+        <GradientStop Color="#80FFFFFF" Offset="0" />
+        <GradientStop Color="#18FFFFFF" Offset="0.45" />
+        <GradientStop Color="#30FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="TextBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="SubTextBrush" Color="#B8C0D8" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#5AB0FF" />
+    <SolidColorBrush x:Key="InBrush" Color="#FFD23F" />
+    <SolidColorBrush x:Key="OutBrush" Color="#FF5C93" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#FF6B6B" />
+    <SolidColorBrush x:Key="OkBrush" Color="#4FE0A4" />
+    <SolidColorBrush x:Key="HoverBrush" Color="#22FFFFFF" />
+    <SolidColorBrush x:Key="SelectedBrush" Color="#38FFFFFF" />
+    <SolidColorBrush x:Key="ThumbBrush" Color="#40FFFFFF" />
+    <SolidColorBrush x:Key="ThumbHoverBrush" Color="#70FFFFFF" />
+    <SolidColorBrush x:Key="BannerBrush" Color="#55A0601C" />
+    <SolidColorBrush x:Key="AllowedBrush" Color="#4036C98E" />
+    <SolidColorBrush x:Key="BlockedBrush" Color="#50F04B4B" />
+    <SolidColorBrush x:Key="ToastBrush" Color="#F0222838" />
+    <SolidColorBrush x:Key="TipBrush" Color="#E6202638" />
+    <SolidColorBrush x:Key="ChartGridBrush" Color="#26FFFFFF" />
+    <SolidColorBrush x:Key="MapLandBrush" Color="#30FFFFFF" />
+    <SolidColorBrush x:Key="MapBorderBrush" Color="#20FFFFFF" />
+</ResourceDictionary>
