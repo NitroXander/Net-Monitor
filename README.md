@@ -49,14 +49,17 @@ Built to stay small: a native background service plus a tray UI that frees its m
 | **Usage** | Totals for today, 7 days and 30 days, broken down by app and by remote host. |
 | **Things** | Devices on your local network (ARP table, optional ping sweep), with names where available. |
 | **Alerts** | History of events such as "app accessed the network for the first time". |
-| **Settings** | Start with Windows, alerts, history retention, themes, service install/uninstall. |
+| **Settings** | Theme, window transparency, start with Windows, map location, alerts (with a test notification), history retention, service install/uninstall. |
 
 Also:
 
-- **Themes** — System, Dark and a frosted light-blue **Light** glass theme (Windows 11 acrylic backdrop), plus a window transparency slider (up to 60%) that fades the whole window.
+- **Connection map** — country bubbles sized by traffic, curved lines from "You" to every country (hover or click a country to highlight its line), mouse-wheel zoom up to 12× with drag to pan.
+- **Themes** — System, Dark and a frosted light-blue **Light** glass theme (Windows 11 acrylic backdrop).
+- **Window transparency** — a slider (up to 60%) that fades the whole window so the apps behind show through.
+- **Modern window** — rounded corners and cards, and round blue / green / red window buttons that reveal their icon on hover.
 - **Custom notifications** — stacked toasts with the app's icon that slide in and fade out slowly.
 - **Tray icon** — closing the window keeps monitoring in the background and releases UI memory.
-- **Offline GeoIP** — country lookups use a local database; no IP address leaves your PC.
+- **Offline GeoIP** — country lookups for remote hosts use a local database; those addresses never leave your PC. Only your own location is looked up online (optional, see [Privacy](#privacy)).
 
 ## How it works
 
