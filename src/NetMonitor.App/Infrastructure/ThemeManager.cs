@@ -109,40 +109,75 @@ public static class ThemeManager
         }
 
         var glass = SeeThrough || Transparency > 0;
-        var frame = glass ? new Thickness(-1) : new Thickness(0);
-        if (WindowChrome.GetWindowChrome(window) is not { UseAeroCaptionButtons: false } chrome || chrome.GlassFrameThickness != frame)
+        var state = new FrameState(glass, Effective == AppTheme.Dark, SeeThrough && Transparency == 0, Transparency > 0);
+        // Re-sending the frame and DWM settings on every slider step can leave DWM showing a stale frame,
+        // so they only go out when they actually change.
+        if (!s_frames.TryGetValue(handle, out var applied) || applied != state)
         {
-            WindowChrome.SetWindowChrome(window, new WindowChrome
-            {
-                CaptionHeight = 56,
-                ResizeBorderThickness = new Thickness(6),
-                GlassFrameThickness = frame,
-                CornerRadius = new CornerRadius(0),
-                UseAeroCaptionButtons = false,
-            });
+            s_frames[handle] = state;
+            ApplyFrame(window, handle, state);
         }
+
+        if (VisualTreeHelper.GetChildrenCount(window) > 0 && VisualTreeHelper.GetChild(window, 0) is UIElement root)
+        {
+            root.Opacity = 1 - Transparency / 100.0;
+        }
+        else if (!s_pendingOpacity.Contains(window))
+        {
+            s_pendingOpacity.Add(window);
+            window.ContentRendered += (_, _) =>
+            {
+                s_pendingOpacity.Remove(window);
+                ApplyWindowEffects(window);
+            };
+        }
+    }
+
+    private readonly record struct FrameState(bool Glass, bool Dark, bool Acrylic, bool SeeThroughAlpha);
+
+    private static readonly Dictionary<IntPtr, FrameState> s_frames = new();
+    private static readonly HashSet<Window> s_pendingOpacity = new();
+
+    private static void ApplyFrame(Window window, IntPtr handle, FrameState state)
+    {
+        window.Closed -= ForgetFrame;
+        window.Closed += ForgetFrame;
+
+        WindowChrome.SetWindowChrome(window, new WindowChrome
+        {
+            CaptionHeight = 56,
+            ResizeBorderThickness = new Thickness(6),
+            GlassFrameThickness = state.Glass ? new Thickness(-1) : new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            UseAeroCaptionButtons = false,
+        });
         window.SetResourceReference(Control.BackgroundProperty, "BgBrush");
         if (HwndSource.FromHwnd(handle) is { CompositionTarget: { } target })
-            target.BackgroundColor = glass ? Colors.Transparent : Colors.Black;
+            target.BackgroundColor = state.Glass ? Colors.Transparent : Colors.Black;
 
         // With the frame extended into the client area, DWM would draw its own caption buttons under ours.
         var style = (long)GetWindowLongPtr(handle, GwlStyle);
-        SetWindowLongPtr(handle, GwlStyle, (nint)(glass ? style & ~WsSysMenu : style | WsSysMenu));
+        SetWindowLongPtr(handle, GwlStyle, (nint)(state.Glass ? style & ~WsSysMenu : style | WsSysMenu));
 
         SetAttribute(handle, DwmwaWindowCornerPreference, DwmwcpRound);
         // See-through windows sit on acrylic: dark for the Dark theme, light (tinted by the palette) otherwise.
-        SetAttribute(handle, DwmwaUseImmersiveDarkMode, Effective == AppTheme.Dark ? 1 : 0);
-        SetAttribute(handle, DwmwaSystemBackdropType, SeeThrough && Transparency == 0 ? DwmsbtTransientWindow : DwmsbtNone);
+        SetAttribute(handle, DwmwaUseImmersiveDarkMode, state.Dark ? 1 : 0);
+        SetAttribute(handle, DwmwaSystemBackdropType, state.Acrylic ? DwmsbtTransientWindow : DwmsbtNone);
         // Blur-behind with an empty region makes DWM honour the window's alpha without blurring or filling the frame.
-        var region = Transparency > 0 ? CreateRectRgn(0, 0, -1, -1) : IntPtr.Zero;
-        var blur = new DwmBlurBehind { Flags = DwmBbEnable | DwmBbBlurRegion, Enable = Transparency > 0, Region = region };
+        var region = state.SeeThroughAlpha ? CreateRectRgn(0, 0, -1, -1) : IntPtr.Zero;
+        var blur = new DwmBlurBehind { Flags = DwmBbEnable | DwmBbBlurRegion, Enable = state.SeeThroughAlpha, Region = region };
         _ = DwmEnableBlurBehindWindow(handle, ref blur);
         if (region != IntPtr.Zero)
             DeleteObject(region);
-        if (VisualTreeHelper.GetChildrenCount(window) > 0 && VisualTreeHelper.GetChild(window, 0) is UIElement root)
-            root.Opacity = 1 - Transparency / 100.0;
-        else
-            window.ContentRendered += (_, _) => ApplyWindowEffects(window);
+
+        // Style and DWM changes only reach the screen once the frame is recalculated.
+        SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+    }
+
+    private static void ForgetFrame(object? sender, EventArgs e)
+    {
+        if (sender is Window window)
+            s_frames.Remove(new WindowInteropHelper(window).Handle);
     }
 
     private static bool SystemUsesLightTheme()
@@ -162,6 +197,11 @@ public static class ThemeManager
     private const long WsSysMenu = 0x00080000;
     private static void SetAttribute(IntPtr handle, int attribute, int value) =>
         _ = DwmSetWindowAttribute(handle, attribute, ref value, sizeof(int));
+
+    private const uint SwpNoSize = 0x1, SwpNoMove = 0x2, SwpNoZOrder = 0x4, SwpNoActivate = 0x10, SwpFrameChanged = 0x20;
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 
     private const int DwmBbEnable = 0x1;
     private const int DwmBbBlurRegion = 0x2;
