@@ -261,6 +261,8 @@ Net-Monitor/
 - Only connection metadata is recorded (app, remote IP, byte counts per minute), never packet contents.
 - The only download is the optional GeoIP database from `download.db-ip.com`, which you start yourself
   from the Map tab. It refreshes monthly. Lookups happen locally.
+- To place "You" on the map, the UI asks `ipwho.is` (fallback `ipapi.co`) for the location of your public IP
+  every few hours or when your network changes. Turn it off under Settings > General.
 - Reverse DNS lookups for remote hosts go through your normal DNS resolver.
 
 ## Performance
