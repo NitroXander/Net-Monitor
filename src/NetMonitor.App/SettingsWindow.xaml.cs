@@ -104,6 +104,7 @@ public partial class SettingsWindow : Window
                  {
                      AlertNewApp, AlertIdleUpload, AlertUnusual, AlertSystemChanges, AlertDnsBypass, Retention,
                      DailyLimit, MonthlyLimit, BlockAds, BlockMalware, BlockedDomainsBox, CountryPicker, AddCountryButton,
+                     AlertNewDevice, AlertNetworkChanges, AlertAppChanges, LogBlocked, VirusTotalKey, RemoveVirusTotalKey, VirusTotalAuto,
                  })
             control.IsEnabled = connected;
         ServiceStatus.Text = connected
@@ -117,6 +118,12 @@ public partial class SettingsWindow : Window
         AlertUnusual.IsChecked = _settings.AlertUnusualTraffic;
         AlertSystemChanges.IsChecked = _settings.AlertSystemChanges;
         AlertDnsBypass.IsChecked = _settings.AlertDnsBypass;
+        AlertNewDevice.IsChecked = _settings.AlertNewDevice;
+        AlertNetworkChanges.IsChecked = _settings.AlertNetworkChanges;
+        AlertAppChanges.IsChecked = _settings.AlertAppChanges;
+        LogBlocked.IsChecked = _settings.LogBlocked;
+        VirusTotalAuto.IsChecked = _settings.VirusTotalAuto;
+        ShowVirusTotalKey();
         BlockAds.IsChecked = _settings.BlockAds;
         BlockMalware.IsChecked = _settings.BlockMalware;
         BlockedDomainsBox.Text = string.Join(Environment.NewLine, _settings.BlockedDomains);
@@ -218,6 +225,14 @@ public partial class SettingsWindow : Window
             _settings.AlertUnusualTraffic = AlertUnusual.IsChecked == true;
             _settings.AlertSystemChanges = AlertSystemChanges.IsChecked == true;
             _settings.AlertDnsBypass = AlertDnsBypass.IsChecked == true;
+            _settings.AlertNewDevice = AlertNewDevice.IsChecked == true;
+            _settings.AlertNetworkChanges = AlertNetworkChanges.IsChecked == true;
+            _settings.AlertAppChanges = AlertAppChanges.IsChecked == true;
+            _settings.LogBlocked = LogBlocked.IsChecked == true;
+            _settings.VirusTotalAuto = VirusTotalAuto.IsChecked == true;
+            // null keeps the key saved in the service; "" removes it.
+            var typedKey = VirusTotalKey.Password.Trim();
+            _settings.VirusTotalApiKey = typedKey.Length > 0 ? typedKey : _removeVirusTotalKey ? "" : null;
             _settings.BlockAds = BlockAds.IsChecked == true;
             _settings.BlockMalware = BlockMalware.IsChecked == true;
             _settings.BlockedDomains = [.. BlockedDomainsBox.Text.Split(['\r', '\n', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
@@ -293,6 +308,27 @@ public partial class SettingsWindow : Window
         if (Directory.Exists(folder))
             Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
     }
+
+    private bool _removeVirusTotalKey;
+
+    private void ShowVirusTotalKey()
+    {
+        var saved = _settings?.VirusTotalKeySet == true && !_removeVirusTotalKey;
+        VirusTotalKey.Password = "";
+        RemoveVirusTotalKey.Visibility = saved ? Visibility.Visible : Visibility.Collapsed;
+        VirusTotalStatus.Text = saved
+            ? "A key is saved in the service (it is never shown again). Type a new one to replace it."
+            : _removeVirusTotalKey ? "The key will be removed when you click OK." : "No key saved.";
+    }
+
+    private void RemoveVirusTotalKey_Click(object sender, RoutedEventArgs e)
+    {
+        _removeVirusTotalKey = true;
+        ShowVirusTotalKey();
+    }
+
+    private void VirusTotalJoin_Click(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo("https://www.virustotal.com/gui/join-us") { UseShellExecute = true });
 
     private void Source_Click(object sender, RoutedEventArgs e) =>
         Process.Start(new ProcessStartInfo(ProjectUrl) { UseShellExecute = true });

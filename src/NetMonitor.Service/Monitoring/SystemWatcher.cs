@@ -19,17 +19,25 @@ internal sealed class SystemWatcher : IDisposable
     private static readonly string HostsPath =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts");
 
+    private const string ProxyPrefix = "proxy|";
+    private const string UserPrefix = "user|";
+    private const string InternetSettingsKey = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+
     private readonly UsageStore _store;
     private readonly Func<bool> _enabled;
+    private readonly Func<bool> _proxyEnabled;
     private readonly string _snapshotPath;
     private readonly Timer _timer;
     private Dictionary<string, string>? _last;
     private int _running;
 
-    public SystemWatcher(UsageStore store, string dataDirectory, Func<bool> enabled)
+    /// <param name="enabled">Alerts for startup entries and the hosts file.</param>
+    /// <param name="proxyEnabled">Alerts for proxy setting changes.</param>
+    public SystemWatcher(UsageStore store, string dataDirectory, Func<bool> enabled, Func<bool> proxyEnabled)
     {
         _store = store;
         _enabled = enabled;
+        _proxyEnabled = proxyEnabled;
         _snapshotPath = Path.Combine(dataDirectory, "system-snapshot.txt");
         _timer = new Timer(_ => Poll(), null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30));
     }
@@ -42,7 +50,7 @@ internal sealed class SystemWatcher : IDisposable
         {
             var current = Snapshot();
             _last ??= LoadSnapshot();
-            if (_last is not null && _enabled())
+            if (_last is not null)
                 Compare(_last, current);
             if (_last is null || !SameEntries(_last, current))
                 SaveSnapshot(current);
@@ -60,28 +68,48 @@ internal sealed class SystemWatcher : IDisposable
 
     private void Compare(Dictionary<string, string> before, Dictionary<string, string> after)
     {
+        // A user who signed in for the first time (or wasn't watched before) has their startup entries learned silently.
+        bool NewUser(string key) =>
+            key.StartsWith(@"HKU\", StringComparison.Ordinal) && key.IndexOf('\\', 4) is > 4 and var end &&
+            !before.ContainsKey(UserPrefix + key[4..end]);
+
         foreach (var (key, value) in after)
         {
-            // The hosts entry always exists; a new key only means the snapshot format changed.
+            // The hosts and proxy entries always exist; a new key only means the snapshot format changed or a user was added.
             if (!before.TryGetValue(key, out var old))
             {
-                if (!key.StartsWith("hosts|", StringComparison.Ordinal))
+                if (!key.StartsWith("hosts|", StringComparison.Ordinal) && !key.StartsWith(ProxyPrefix, StringComparison.Ordinal) &&
+                    !key.StartsWith(UserPrefix, StringComparison.Ordinal) && !NewUser(key))
                     Report(key, value, added: true);
             }
-            else if (old != value)
+            else if (old != value && !key.StartsWith(UserPrefix, StringComparison.Ordinal))
                 Report(key, value, added: false);
         }
+        if (!_enabled())
+            return;
         foreach (var (key, value) in before)
         {
             // RunOnce entries delete themselves after running, so their removal is not news.
-            if (!after.ContainsKey(key) && !key.StartsWith("hosts|", StringComparison.Ordinal) &&
-                !key.Contains(@"\RunOnce|", StringComparison.OrdinalIgnoreCase))
+            if (!after.ContainsKey(key) && !key.StartsWith("hosts|", StringComparison.Ordinal) && !key.StartsWith(UserPrefix, StringComparison.Ordinal) &&
+                !key.StartsWith(ProxyPrefix, StringComparison.Ordinal) && !key.Contains(@"\RunOnce|", StringComparison.OrdinalIgnoreCase))
                 _store.AddAlert(AlertKinds.Startup, $"Removed from startup: {NameOf(key)}", $"{Where(key)}: {value}", null);
         }
     }
 
     private void Report(string key, string value, bool added)
     {
+        if (key.StartsWith(ProxyPrefix, StringComparison.Ordinal))
+        {
+            if (_proxyEnabled())
+            {
+                _store.AddAlert(AlertKinds.Network, "Proxy settings changed",
+                    $"{key[ProxyPrefix.Length..]}: {value}. A proxy can read or redirect your web traffic; it's harmless if you or your " +
+                    "VPN or security software set it.", null);
+            }
+            return;
+        }
+        if (!_enabled())
+            return;
         if (key.StartsWith("hosts|", StringComparison.Ordinal))
         {
             _store.AddAlert(AlertKinds.Hosts, "The hosts file was changed",
@@ -105,12 +133,16 @@ internal sealed class SystemWatcher : IDisposable
             ReadValues(Registry.LocalMachine, path, $"HKLM\\{path}", entries);
         foreach (var sid in Registry.Users.GetSubKeyNames())
         {
-            // Only real user profiles: skip "_Classes" hives and built-in service accounts.
-            if (!sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) || sid.EndsWith("_Classes", StringComparison.Ordinal))
+            // Only real user profiles (local and domain accounts, or Microsoft Entra ID accounts): skip "_Classes" hives and built-in service accounts.
+            if (!(sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) || sid.StartsWith("S-1-12-1-", StringComparison.Ordinal)) ||
+                sid.EndsWith("_Classes", StringComparison.Ordinal))
                 continue;
+            entries[$"{UserPrefix}{sid}"] = UserName(sid);
             foreach (var path in new[] { RunKey, RunOnceKey })
                 ReadValues(Registry.Users, $"{sid}\\{path}", $"HKU\\{sid}\\{path}", entries);
+            entries[$"{ProxyPrefix}Proxy for {UserName(sid)}"] = UserProxy(sid);
         }
+        entries[$"{ProxyPrefix}System proxy (WinHTTP)"] = WinHttpProxy();
 
         foreach (var folder in StartupFolders())
         {
@@ -135,6 +167,62 @@ internal sealed class SystemWatcher : IDisposable
         }
         // Same normalisation as the file on disk, so a reloaded snapshot compares equal.
         return entries.ToDictionary(e => Clean(e.Key), e => Clean(e.Value), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string UserProxy(string sid)
+    {
+        try
+        {
+            using var key = Registry.Users.OpenSubKey($"{sid}\\{InternetSettingsKey}");
+            var enabled = key?.GetValue("ProxyEnable") is int on && on != 0;
+            var server = key?.GetValue("ProxyServer") as string;
+            var script = key?.GetValue("AutoConfigURL") as string;
+            var parts = new List<string> { enabled && !string.IsNullOrEmpty(server) ? $"proxy {server}" : "no proxy" };
+            if (!string.IsNullOrEmpty(script))
+                parts.Add($"setup script {script}");
+            return string.Join(", ", parts);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            return "unknown";
+        }
+    }
+
+    /// <summary>WinHTTP's proxy (netsh winhttp set proxy) is a binary blob; the readable part is the proxy server.</summary>
+    private static string WinHttpProxy()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(InternetSettingsKey + @"\Connections");
+            if (key?.GetValue("WinHttpSettings") is not byte[] blob || blob.Length < 16)
+                return "no proxy";
+            var length = BitConverter.ToInt32(blob, 12);
+            if (length <= 0 || 16 + length > blob.Length)
+                return "no proxy";
+            return "proxy " + System.Text.Encoding.ASCII.GetString(blob, 16, length);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            return "unknown";
+        }
+    }
+
+    private static readonly Dictionary<string, string> s_userNames = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string UserName(string sid)
+    {
+        if (s_userNames.TryGetValue(sid, out var name))
+            return name;
+        try
+        {
+            name = new System.Security.Principal.SecurityIdentifier(sid).Translate(typeof(System.Security.Principal.NTAccount)).Value;
+        }
+        catch (Exception)
+        {
+            name = sid;
+        }
+        s_userNames[sid] = name;
+        return name;
     }
 
     private static string Clean(string s) => s.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');

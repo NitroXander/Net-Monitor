@@ -23,7 +23,12 @@ internal sealed class ServiceRuntime : IDisposable
     private readonly string _dataDirectory;
     private readonly ProtectionManager _protection;
     private readonly FirewallPolicy _firewall;
+    private readonly AppFileChecker _files;
+    private readonly VirusTotalClient _virusTotal;
+    private readonly BlockedLog _blocked;
     private SystemWatcher? _watcher;
+    private NetworkWatcher? _network;
+    private Timer? _tempTimer;
 
     public MonitorEngine Engine { get; }
 
@@ -40,6 +45,11 @@ internal sealed class ServiceRuntime : IDisposable
         _firewall = new FirewallPolicy(_store);
         Engine.FirewallEnabled = () => _firewall.Enabled;
         _protection = new ProtectionManager(dataDirectory, _geo, _store, () => Engine.Settings);
+        _files = new AppFileChecker(_store, () => Engine.Settings);
+        _virusTotal = new VirusTotalClient(_store, _files, () => Engine.Settings);
+        _blocked = new BlockedLog(_store);
+        Engine.AppSeen = _files.Enqueue;
+        Engine.Incognito = _store.IncognitoAppIds();
         _pipe = new PipeServer(HandleAsync);
     }
 
@@ -50,9 +60,14 @@ internal sealed class ServiceRuntime : IDisposable
             _pipe.Start();
         if (capture)
         {
-            _watcher = new SystemWatcher(_store, _dataDirectory, () => Engine.Settings.AlertSystemChanges);
+            _watcher = new SystemWatcher(_store, _dataDirectory, () => Engine.Settings.AlertSystemChanges, () => Engine.Settings.AlertNetworkChanges);
             _protection.Start();
+            _network = new NetworkWatcher(_store, () => Engine.Settings);
+            _network.Changed += network => _ = _firewall.OnNetworkChangedAsync(network);
+            var logBlocked = Engine.Settings.LogBlocked;
+            _ = Task.Run(() => _blocked.SetEnabled(logBlocked));
         }
+        _tempTimer = new Timer(_ => RevertTemporaryModes(restart: false), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
         _ = Task.Run(ReconcileBlockedApps);
         if (_geo.Available)
         {
@@ -88,6 +103,7 @@ internal sealed class ServiceRuntime : IDisposable
     {
         try
         {
+            RevertTemporaryModes(restart: true);
             _firewall.Reconcile();
             if (!_firewall.Enabled)
                 return;
@@ -106,6 +122,106 @@ internal sealed class ServiceRuntime : IDisposable
         }
     }
 
+    private int _reverting;
+
+    /// <summary>Puts apps back to their permanent mode when a temporary one ends (or at start-up for "until restart").</summary>
+    private void RevertTemporaryModes(bool restart)
+    {
+        if (Interlocked.Exchange(ref _reverting, 1) == 1)
+            return;
+        try
+        {
+            foreach (var (key, mode) in _store.ExpiredTemps(ByteFormat.UnixNow(), restart))
+            {
+                var result = SetAppModeAsync(key, mode, 0, CancellationToken.None).GetAwaiter().GetResult();
+                if (!result.Ok)
+                    _store.SetTemp(key, 0, 0);
+                Log.Info($"Temporary firewall mode ended for {key}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Reverting temporary firewall modes failed", ex);
+        }
+        finally
+        {
+            Volatile.Write(ref _reverting, 0);
+        }
+    }
+
+    /// <summary>Settings as sent to the UI: the VirusTotal key stays in the service.</summary>
+    private ServiceSettings PublicSettings()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(Engine.Settings, ProtocolJson.Default.ServiceSettings);
+        var copy = System.Text.Json.JsonSerializer.Deserialize(json, ProtocolJson.Default.ServiceSettings)!;
+        copy.VirusTotalKeySet = !string.IsNullOrEmpty(copy.VirusTotalApiKey);
+        copy.VirusTotalApiKey = null;
+        return copy;
+    }
+
+    private List<AppInfo> Apps()
+    {
+        var apps = _store.Apps();
+        foreach (var app in apps)
+        {
+            if (_virusTotal.IsPending(app.Key))
+                app.VtNote = "Checking with VirusTotal…";
+        }
+        return apps;
+    }
+
+    private List<UsageRow> HostUsage(long from, long to, string? appKey)
+    {
+        var rows = _store.HostUsage(from, to, appKey);
+        foreach (var row in rows)
+        {
+            if (IPAddress.TryParse(row.Key, out var address))
+                row.Country = _geo.Lookup(address);
+        }
+        return rows;
+    }
+
+    private List<BlockedInfo> Blocked(long from, long to)
+    {
+        var rows = _blocked.Query(from, to, 5000);
+        foreach (var row in rows)
+        {
+            if (IPAddress.TryParse(row.RemoteIp, out var address))
+                row.Country = _geo.Lookup(address);
+        }
+        return rows;
+    }
+
+    private async Task<List<DeviceInfo>> DevicesAsync(bool sweep, CancellationToken cancel)
+    {
+        var devices = await DeviceScanner.GetDevicesAsync(sweep, cancel);
+        if (_network is { } network)
+            _ = Task.Run(() => network.OnDevicesScanned(devices), CancellationToken.None);
+        return devices;
+    }
+
+    private Response SaveSettings(ServiceSettings settings)
+    {
+        settings.RetentionDays = Math.Clamp(settings.RetentionDays, 1, 3650);
+        settings.DailyLimitMb = Math.Clamp(settings.DailyLimitMb, 0, 100_000_000);
+        settings.MonthlyLimitMb = Math.Clamp(settings.MonthlyLimitMb, 0, 100_000_000);
+        settings.BlockedDomains = [.. settings.BlockedDomains.Select(ProtectionManager.NormalizeDomain).OfType<string>().Distinct().Take(10_000)];
+        settings.BlockedCountries = [.. settings.BlockedCountries.Select(c => c.Trim().ToUpperInvariant())
+            .Where(c => c.Length == 2 && c.All(char.IsAsciiLetterUpper)).Distinct()];
+        var previous = Engine.Settings;
+        settings.VirusTotalApiKey = settings.VirusTotalApiKey is null ? previous.VirusTotalApiKey
+            : settings.VirusTotalApiKey.Trim() is { Length: > 0 } key ? key : null;
+        settings.VirusTotalKeySet = false;
+        _store.SaveSettings(settings);
+        Engine.Settings = settings;
+        _protection.OnSettingsChanged(previous, settings);
+        if (settings.LogBlocked != previous.LogBlocked)
+            _ = Task.Run(() => _blocked.SetEnabled(settings.LogBlocked));
+        if (settings.VirusTotalApiKey != previous.VirusTotalApiKey || settings.VirusTotalAuto != previous.VirusTotalAuto)
+            _ = Task.Run(_virusTotal.OnSettingsChanged);
+        return new Response { Settings = PublicSettings() };
+    }
+
     private async Task<Response> HandleAsync(Request request, CancellationToken cancel)
     {
         Engine.ReportIdle(request.IdleSeconds);
@@ -116,22 +232,31 @@ internal sealed class ServiceRuntime : IDisposable
             case Ops.DataUsage:
                 return new Response { DataUsage = Engine.DataUsage() };
             case Ops.Apps:
-                return new Response { Apps = _store.Apps() };
+                return new Response { Apps = Apps() };
             case Ops.Series:
                 return new Response { Series = _store.Series(request.From, request.To, request.BucketSeconds, request.AppKey) };
             case Ops.AppUsage:
                 return new Response { Usage = _store.AppUsage(request.From, request.To) };
             case Ops.HostUsage:
-                return new Response { Usage = _store.HostUsage(request.From, request.To, request.AppKey) };
+                return new Response { Usage = HostUsage(request.From, request.To, request.AppKey) };
             case Ops.Alerts:
                 return new Response { Alerts = _store.Alerts(request.Since) };
             case Ops.ClearAlerts:
                 _store.ClearAlerts();
                 return new Response();
             case Ops.SetBlocked:
-                return await SetAppModeAsync(request.AppKey, request.Flag ? AppModes.Block : AppModes.Allow, cancel);
+                return await SetAppModeAsync(request.AppKey, request.Flag ? AppModes.Block : AppModes.Allow, 0, cancel);
             case Ops.SetAppMode:
-                return await SetAppModeAsync(request.AppKey, request.Mode, cancel);
+                return await SetAppModeAsync(request.AppKey, request.Mode, request.Seconds, cancel);
+            case Ops.SetIncognito when request.AppKey is { } incognitoKey:
+                _store.SetIncognito(incognitoKey, request.Flag);
+                Engine.Incognito = _store.IncognitoAppIds();
+                return new Response();
+            case Ops.CheckVirusTotal when request.AppKey is { } vtKey:
+                _virusTotal.Enqueue(vtKey, manual: true);
+                return new Response();
+            case Ops.Blocked:
+                return new Response { Blocked = Blocked(request.From, request.To) };
             case Ops.Connections:
                 return new Response { Connections = Engine.GetConnections() };
             case Ops.ConnectionHistory:
@@ -147,9 +272,9 @@ internal sealed class ServiceRuntime : IDisposable
             case Ops.SetFirewall when request.Firewall is { } change:
                 return await SetFirewallAsync(change, cancel);
             case Ops.Devices:
-                return new Response { Devices = await DeviceScanner.GetDevicesAsync(request.Flag, cancel) };
+                return new Response { Devices = await DevicesAsync(request.Flag, cancel) };
             case Ops.GetSettings:
-                return new Response { Settings = Engine.Settings };
+                return new Response { Settings = PublicSettings() };
             case Ops.GeoStatus:
                 return new Response { Geo = _geo.Status };
             case Ops.GeoDownload:
@@ -160,32 +285,28 @@ internal sealed class ServiceRuntime : IDisposable
             case Ops.AppStarts:
                 return new Response { Starts = _store.AppStarts(request.From, request.To, Math.Max(5, request.BucketSeconds / 60)) };
             case Ops.SetSettings when request.Settings is { } settings:
-                settings.RetentionDays = Math.Clamp(settings.RetentionDays, 1, 3650);
-                settings.DailyLimitMb = Math.Clamp(settings.DailyLimitMb, 0, 100_000_000);
-                settings.MonthlyLimitMb = Math.Clamp(settings.MonthlyLimitMb, 0, 100_000_000);
-                settings.BlockedDomains = [.. settings.BlockedDomains.Select(ProtectionManager.NormalizeDomain).OfType<string>().Distinct().Take(10_000)];
-                settings.BlockedCountries = [.. settings.BlockedCountries.Select(c => c.Trim().ToUpperInvariant())
-                    .Where(c => c.Length == 2 && c.All(char.IsAsciiLetterUpper)).Distinct()];
-                var previous = Engine.Settings;
-                _store.SaveSettings(settings);
-                Engine.Settings = settings;
-                _protection.OnSettingsChanged(previous, settings);
-                return new Response { Settings = settings };
+                return SaveSettings(settings);
             default:
                 return Response.Fail($"Unknown operation '{request.Op}'");
         }
     }
 
-    private async Task<Response> SetAppModeAsync(string? appKey, int mode, CancellationToken cancel)
+    /// <param name="seconds">Temporary for this long (-1 = until restart), then back to the current permanent mode; 0 = permanent.</param>
+    private async Task<Response> SetAppModeAsync(string? appKey, int mode, int seconds, CancellationToken cancel)
     {
         if (mode is < AppModes.Allow or > AppModes.Max)
             return Response.Fail("Unknown firewall mode.");
-        if (appKey is null || _store.AppPath(appKey) is not { } path)
+        if (appKey is null || _store.App(appKey) is not { Path: { } path } app)
             return Response.Fail("This application cannot be blocked (no executable path).");
+        var revert = app.TempUntil != 0 ? _store.TempRevertMode(appKey) : app.Mode;
         if (_firewall.Enabled)
             await Task.Run(() => FirewallManager.SetMode(path, mode), cancel);
         _store.SetMode(appKey, mode);
-        Log.Info($"Firewall mode {mode} for {path}");
+        if (seconds != 0)
+            _store.SetTemp(appKey, seconds > 0 ? ByteFormat.UnixNow() + seconds : -1, revert);
+        else if (app.TempUntil != 0)
+            _store.SetTemp(appKey, 0, 0);
+        Log.Info($"Firewall mode {mode} for {path}" + (seconds != 0 ? $" (temporary, {seconds} s)" : ""));
         return new Response();
     }
 
@@ -235,7 +356,12 @@ internal sealed class ServiceRuntime : IDisposable
     public void Dispose()
     {
         _pipe.Dispose();
+        _tempTimer?.Dispose();
         _watcher?.Dispose();
+        _network?.Dispose();
+        _blocked.Dispose();
+        _virusTotal.Dispose();
+        _files.Dispose();
         _protection.Dispose();
         Engine.Dispose();
         _hosts.Dispose();

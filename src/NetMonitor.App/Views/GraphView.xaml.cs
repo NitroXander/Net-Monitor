@@ -47,6 +47,8 @@ public partial class GraphView : UserControl, IPage
     private RangeKind _range = RangeKind.Minutes5;
     /// <summary>How far the window is moved back on the timeline: seconds for rolling ranges, whole periods for Day/Week/Month.</summary>
     private long _back;
+    /// <summary>A window stretched on the timeline; replaces the selected range until another range is picked.</summary>
+    private (long From, long To)? _custom;
     private Mode _mode = Mode.Graph;
     private string? _filterKey;
     private string? _usageAppKey;
@@ -70,10 +72,17 @@ public partial class GraphView : UserControl, IPage
         CountryAppsList.ItemsSource = _countryApps;
         Map.CountryClicked += SelectCountry;
         Timeline.WindowMoved += Timeline_WindowMoved;
+        Timeline.WindowResized += Timeline_WindowResized;
+        Timeline.WindowReset += () =>
+        {
+            _custom = null;
+            _back = 0;
+            _ = RefreshAsync();
+        };
         Timeline.WindowReleased += () => _ = RefreshAsync();
         _historyTimer.Tick += async (_, _) =>
         {
-            if (_back == 0 && !IsLive)
+            if (_back == 0 && _custom is null && !IsLive)
                 await RefreshAsync();
             await RefreshTimelineAsync();
         };
@@ -102,7 +111,7 @@ public partial class GraphView : UserControl, IPage
 
     private bool IsCalendar => _range >= RangeKind.Today;
 
-    private bool IsLive => _range == RangeKind.Minutes5 && _back == 0;
+    private bool IsLive => _range == RangeKind.Minutes5 && _back == 0 && _custom is null;
 
     private long Span => _range switch
     {
@@ -129,6 +138,8 @@ public partial class GraphView : UserControl, IPage
 
     private (long From, long To) Window()
     {
+        if (_custom is { } custom)
+            return custom;
         var now = ByteFormat.UnixNow();
         if (!IsCalendar)
             return (now - _back - Span, now - _back);
@@ -150,6 +161,12 @@ public partial class GraphView : UserControl, IPage
         var (from, to) = Window();
         var start = DateTimeOffset.FromUnixTimeSeconds(from).ToLocalTime();
         var end = DateTimeOffset.FromUnixTimeSeconds(to).ToLocalTime();
+        if (_custom is not null)
+        {
+            var sameDay = start.Date == end.Date;
+            var startText = start.ToString(sameDay && start.Date == DateTime.Today ? "HH:mm" : "d MMM HH:mm", CultureInfo.CurrentCulture);
+            return $"{startText} \u2013 {end.ToString(sameDay ? "HH:mm" : "d MMM HH:mm", CultureInfo.CurrentCulture)}";
+        }
         return _range switch
         {
             RangeKind.Today => _back == 0 ? "Today" : _back == 1 ? "Yesterday" : start.ToString("ddd d MMM", CultureInfo.CurrentCulture),
@@ -185,13 +202,47 @@ public partial class GraphView : UserControl, IPage
     {
         _range = kind;
         _back = 0;
+        _custom = null;
         _ = RefreshAsync();
         _ = RefreshTimelineAsync();
+    }
+
+    private void Timeline_WindowResized(double start, double end)
+    {
+        var (timelineFrom, timelineTo) = TimelineRange();
+        // Snap to whole minutes (or the timeline's resolution on long ranges) and keep at least two minutes.
+        var snap = Math.Max(60, (timelineTo - timelineFrom) / 400 / 60 * 60);
+        var from = Math.Clamp((long)start / snap * snap, timelineFrom, timelineTo);
+        var to = Math.Clamp(((long)end + snap - 1) / snap * snap, timelineFrom, timelineTo);
+        var minimum = Math.Max(120, snap);
+        if (to - from < minimum)
+        {
+            if ((long)end == Window().To)
+                from = Math.Max(timelineFrom, to - minimum);
+            else
+                to = Math.Min(timelineTo, from + minimum);
+        }
+        if (_custom == (from, to))
+            return;
+        _custom = (from, to);
+        UpdateRangeText();
     }
 
     private void Timeline_WindowMoved(double end)
     {
         var now = ByteFormat.UnixNow();
+        if (_custom is { } custom)
+        {
+            var (timelineFrom, timelineTo) = TimelineRange();
+            var width = custom.To - custom.From;
+            var to = Math.Clamp((long)end / 60 * 60, timelineFrom + width, Math.Max(timelineFrom + width, timelineTo));
+            if (to != custom.To)
+            {
+                _custom = (to - width, to);
+                UpdateRangeText();
+            }
+            return;
+        }
         long back;
         if (!IsCalendar)
         {

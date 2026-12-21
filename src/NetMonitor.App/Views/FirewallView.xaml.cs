@@ -24,8 +24,57 @@ public sealed class FirewallGroupVm : ObservableObject
     public string CountText => _count.ToString();
 }
 
+/// <summary>One remote host in an app's expanded details on the Protect tab.</summary>
+public sealed class HostDetailVm(UsageRow row, double fraction, bool active)
+{
+    private const double MaxBar = 120;
+
+    public string Name { get; } = row.Name;
+    public string Tip { get; } = row.Name == row.Key ? row.Key : $"{row.Name}\n{row.Key}";
+    public string? Country { get; } = row.Country;
+    public Visibility CountryVisibility => string.IsNullOrEmpty(Country) ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility ActiveVisibility { get; } = active ? Visibility.Visible : Visibility.Collapsed;
+    public string InText { get; } = ByteFormat.Size(row.In);
+    public string OutText { get; } = ByteFormat.Size(row.Out);
+    public double InBarWidth { get; } = row.In + row.Out == 0 ? 0 : Math.Max(2, fraction * MaxBar) * row.In / (row.In + row.Out);
+    public double OutBarWidth { get; } = row.In + row.Out == 0 ? 0 : Math.Max(2, fraction * MaxBar) * row.Out / (row.In + row.Out);
+}
+
 public sealed class FirewallRowVm : ObservableObject
 {
+    private bool _expanded;
+    private long _detailSeconds = 86400;
+    private string _detailSummary = "Loading\u2026";
+    private List<HostDetailVm> _details = [];
+
+    public bool Expanded
+    {
+        get => _expanded;
+        set
+        {
+            if (Set(ref _expanded, value))
+                Raise(nameof(DetailsVisibility));
+        }
+    }
+
+    public sealed record Period(long Seconds, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    public static IReadOnlyList<Period> Periods { get; } =
+    [
+        new(3600, "Last hour"),
+        new(86400, "Last 24 hours"),
+        new(7 * 86400, "Last 7 days"),
+        new(30 * 86400, "Last 30 days"),
+    ];
+
+    public Visibility DetailsVisibility => _expanded ? Visibility.Visible : Visibility.Collapsed;
+    public long DetailSeconds { get => _detailSeconds; set => Set(ref _detailSeconds, value); }
+    public string DetailSummary { get => _detailSummary; set => Set(ref _detailSummary, value); }
+    public List<HostDetailVm> Details { get => _details; set => Set(ref _details, value); }
+
     private const double MaxBar = 100;
     private static readonly string WindowsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + System.IO.Path.DirectorySeparatorChar;
 
@@ -47,7 +96,77 @@ public sealed class FirewallRowVm : ObservableObject
             ? FirewallView.SystemGroup
             : File.Exists(Path) ? FirewallView.AppsGroup
             : FirewallView.UninstalledGroup;
+        Info = app;
     }
+
+    /// <summary>Latest details from the service: temporary rule, incognito, file signer and VirusTotal result.</summary>
+    public AppInfo Info
+    {
+        get;
+        set
+        {
+            field = value;
+            Raise(nameof(TempText));
+            Raise(nameof(TempVisibility));
+            Raise(nameof(VtText));
+            Raise(nameof(VtTip));
+            Raise(nameof(VtBrush));
+            Raise(nameof(VtVisibility));
+            Raise(nameof(IncognitoVisibility));
+        }
+    } = null!;
+
+    public bool IsTemporary => Info.TempUntil != 0;
+
+    public string TempText => Info.TempUntil switch
+    {
+        0 => "",
+        < 0 => "Until restart",
+        var until => (until - DateTimeOffset.UtcNow.ToUnixTimeSeconds()) switch
+        {
+            < 60 => "<1 min left",
+            < 3600 and var s => $"{s / 60} min left",
+            var s => $"{s / 3600} h {s % 3600 / 60} min left",
+        },
+    };
+
+    public Visibility TempVisibility => IsTemporary ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility IncognitoVisibility => Info.Incognito ? Visibility.Visible : Visibility.Collapsed;
+
+    public string VtText => Info.VtMalicious switch
+    {
+        { } bad when Info.VtTotal > 0 => $"VT {bad}/{Info.VtTotal}",
+        _ => Info.VtNote is { } note && note.StartsWith("Checking", StringComparison.Ordinal) ? "VT \u2026" : Info.VtNote is null ? "" : "VT ?",
+    };
+
+    public string? VtTip
+    {
+        get
+        {
+            var lines = new List<string>();
+            if (Info.VtMalicious is { } bad && Info.VtTotal > 0)
+                lines.Add($"VirusTotal: {bad} of {Info.VtTotal} antivirus engines flag this file" +
+                          (Info.VtCheckedAt > 0 ? $" (checked {DateTimeOffset.FromUnixTimeSeconds(Info.VtCheckedAt).LocalDateTime:g})" : ""));
+            if (Info.VtNote is { } note)
+                lines.Add(note);
+            lines.Add(Info.Signer is { } signer ? $"Signed by {signer}" : Info.Sha256 is null ? "File not checked yet" : "Not signed");
+            if (Info.Sha256 is { } sha)
+                lines.Add("SHA-256 " + sha);
+            return string.Join("\n", lines);
+        }
+    }
+
+    public System.Windows.Media.Brush VtBrush => (System.Windows.Media.Brush)Application.Current.FindResource(Info.VtMalicious switch
+    {
+        null => "SubTextBrush",
+        0 => "OkBrush",
+        < 3 => "InBrush",
+        _ => "DangerBrush",
+    });
+
+    public Visibility VtVisibility => VtText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    public void RefreshTemp() => Raise(nameof(TempText));
 
     public string Key { get; }
     public string Name { get; }
@@ -135,6 +254,7 @@ public partial class FirewallView : UserControl, IPage
     };
     private readonly ObservableCollection<object> _visible = new();
     private FirewallState? _state;
+    private Dictionary<string, HashSet<string>> _activeHosts = new();
     private int _tick;
     private bool _searchChanged;
 
@@ -168,6 +288,18 @@ public partial class FirewallView : UserControl, IPage
             _ = RefreshHostsAsync();
             _ = RefreshStateAsync();
         }
+        if (_tick % 10 == 0)
+            _ = RefreshAppsAsync();
+    }
+
+    private async Task RefreshAppsAsync()
+    {
+        await App.Live.RefreshAppsAsync();
+        Rebuild();
+        foreach (var row in _rows.Values.Where(r => r.IsTemporary))
+            row.RefreshTemp();
+        foreach (var row in _rows.Values.Where(r => r.Expanded))
+            await LoadDetailsAsync(row);
     }
 
     // ---- Firewall switch, profile, mode ----
@@ -234,6 +366,25 @@ public partial class FirewallView : UserControl, IPage
             menu.Items.Add(item);
         }
         menu.Items.Add(new Separator());
+        if (_state.Network is { } network)
+        {
+            var active = _state.ActiveProfile;
+            var automatic = _state.AutoProfile == active;
+            var auto = new MenuItem
+            {
+                Header = $"Use \"{active}\" automatically on {network}",
+                IsCheckable = true,
+                IsChecked = automatic,
+                ToolTip = automatic
+                    ? "NetMonitor switches to this profile whenever the PC joins this network."
+                    : _state.AutoProfile is { } other
+                        ? $"This network currently switches to \"{other}\"."
+                        : "Switch to this profile whenever the PC joins this network.",
+            };
+            auto.Click += (_, _) => _ = ChangeAsync(new FirewallChange { AutoProfile = automatic ? "" : active });
+            menu.Items.Add(auto);
+            menu.Items.Add(new Separator());
+        }
         var create = new MenuItem { Header = "Create New Profile\u2026", Icon = Glyph("\uE710") };
         create.Click += (_, _) =>
         {
@@ -316,6 +467,10 @@ public partial class FirewallView : UserControl, IPage
         var response = await App.Service.SendAsync(new Request { Op = Ops.Connections });
         if (response.Connections is not { } connections)
             return;
+        _activeHosts = connections
+            .Where(c => c.Active)
+            .GroupBy(c => c.AppKey)
+            .ToDictionary(g => g.Key, g => g.Select(c => c.Ip).ToHashSet());
         var byApp = connections
             .GroupBy(c => c.AppKey)
             .ToDictionary(g => g.Key, g => g
@@ -333,9 +488,17 @@ public partial class FirewallView : UserControl, IPage
         foreach (var app in App.Live.Apps.Values)
         {
             if (!_rows.TryGetValue(app.Key, out var existing))
-                _rows[app.Key] = new FirewallRowVm(app) { FirewallOn = _state?.Enabled ?? true };
+            {
+                var row = new FirewallRowVm(app) { FirewallOn = _state?.Enabled ?? true };
+                row.PropertyChanged += OnRowPropertyChanged;
+                _rows[app.Key] = row;
+            }
             else if (!existing.Busy)
+            {
                 existing.Mode = app.Mode;
+                if (!ReferenceEquals(existing.Info, app))
+                    existing.Info = app;
+            }
         }
         UpdateTraffic();
 
@@ -405,6 +568,70 @@ public partial class FirewallView : UserControl, IPage
             _searchChanged = true;
             Rebuild();
         }
+        else if (e.OriginalSource is DependencyObject source && RowClicked(source) is { } row)
+        {
+            row.Expanded = !row.Expanded;
+            if (row.Expanded)
+                _ = LoadDetailsAsync(row);
+        }
+    }
+
+    /// <summary>The row whose summary line was clicked, ignoring its pills and its open details panel.</summary>
+    private static FirewallRowVm? RowClicked(DependencyObject source)
+    {
+        for (var node = source; node is not null and not ListBoxItem; node = System.Windows.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (node is ButtonBase or ComboBox or Border { Tag: "details" })
+                return null;
+            if (node is not System.Windows.Media.Visual and not System.Windows.Media.Media3D.Visual3D)
+                return null;
+        }
+        return (source as FrameworkElement)?.DataContext as FirewallRowVm
+               ?? (source as FrameworkContentElement)?.DataContext as FirewallRowVm;
+    }
+
+    private void OnRowPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (sender is FirewallRowVm { Expanded: true } row && e.PropertyName == nameof(FirewallRowVm.DetailSeconds))
+            _ = LoadDetailsAsync(row);
+    }
+
+    /// <summary>Fills an expanded row with every host the app exchanged data with in the chosen period.</summary>
+    private async Task LoadDetailsAsync(FirewallRowVm row)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var seconds = row.DetailSeconds;
+        var response = await App.Service.SendAsync(new Request { Op = Ops.HostUsage, From = now - seconds, To = now + 60, AppKey = row.Key });
+        if (row.DetailSeconds != seconds)
+            return;
+        if (response.Usage is not { } rows)
+        {
+            row.DetailSummary = response.Error ?? "The service isn't running.";
+            row.Details = [];
+            return;
+        }
+        var connected = _activeHosts.GetValueOrDefault(row.Key) ?? [];
+        // One line per name: a domain served from several addresses is merged; the tooltip lists the addresses.
+        var hosts = rows
+            .GroupBy(h => h.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Row: new UsageRow
+            {
+                Name = g.Key,
+                Key = string.Join("\n", g.Select(h => h.Key).Take(8)) + (g.Count() > 8 ? $"\n+{g.Count() - 8} more" : ""),
+                Country = g.First().Country,
+                In = g.Sum(h => h.In),
+                Out = g.Sum(h => h.Out),
+            }, Active: g.Any(h => connected.Contains(h.Key))))
+            .OrderByDescending(h => h.Row.In + h.Row.Out)
+            .ToList();
+        var max = Math.Max(1, hosts.Count == 0 ? 1 : hosts.Max(h => h.Row.In + h.Row.Out));
+        row.Details = [.. hosts.Select(h => new HostDetailVm(h.Row, (h.Row.In + h.Row.Out) / (double)max, h.Active))];
+        var totalIn = rows.Sum(h => h.In);
+        var totalOut = rows.Sum(h => h.Out);
+        row.DetailSummary = hosts.Count == 0
+            ? "No traffic in this period" + (row.Info.Incognito ? " (incognito apps aren't recorded)" : "")
+            : $"{hosts.Count} {(hosts.Count == 1 ? "host" : "hosts")} \u00b7 \u2193 {ByteFormat.Size(totalIn)} \u00b7 \u2191 {ByteFormat.Size(totalOut)}" +
+              (rows.Count >= 500 ? " (top 500 addresses)" : "");
     }
 
     // ---- Allowed / Blocked pills ----
@@ -475,6 +702,103 @@ public partial class FirewallView : UserControl, IPage
             row.Busy = false;
         }
     }
+
+    // ---- Row menu: temporary rules, VirusTotal, incognito ----
+
+    private void AppsList_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is not FrameworkElement { DataContext: FirewallRowVm row })
+            return;
+        e.Handled = true;
+        var menu = new ContextMenu { PlacementTarget = AppsList, Placement = PlacementMode.MousePoint };
+        var canChange = row.CanChange;
+
+        void AddTemp(string header, int mode, int seconds)
+        {
+            var item = new MenuItem { Header = header, IsEnabled = canChange };
+            item.Click += (_, _) => _ = SetModeAsync(row, mode, seconds);
+            menu.Items.Add(item);
+        }
+
+        if (row.Mode != AppModes.Block)
+        {
+            AddTemp("Block for 1 hour", AppModes.Block, 3600);
+            AddTemp("Block for 8 hours", AppModes.Block, 8 * 3600);
+            AddTemp("Block until restart", AppModes.Block, -1);
+        }
+        if (row.Mode != AppModes.Allow)
+        {
+            AddTemp("Allow for 1 hour", AppModes.Allow, 3600);
+            AddTemp("Allow for 8 hours", AppModes.Allow, 8 * 3600);
+            AddTemp("Allow until restart", AppModes.Allow, -1);
+        }
+        if (row.IsTemporary)
+        {
+            var keep = new MenuItem { Header = "Keep this rule permanently", IsEnabled = canChange };
+            keep.Click += (_, _) => _ = SetModeAsync(row, row.Mode, 0);
+            menu.Items.Add(keep);
+        }
+        menu.Items.Add(new Separator());
+
+        var vt = new MenuItem { Header = "Check with VirusTotal", Icon = Glyph("\uE721"), IsEnabled = row.Path is not null && File.Exists(row.Path) };
+        vt.Click += async (_, _) =>
+        {
+            await App.Service.SendAsync(new Request { Op = Ops.CheckVirusTotal, AppKey = row.Key });
+            await RefreshAppsAsync();
+        };
+        menu.Items.Add(vt);
+
+        var incognito = new MenuItem
+        {
+            Header = row.Info.Incognito ? "Show in history again" : "Hide from history (incognito)\u2026",
+            Icon = Glyph("\uE727"),
+        };
+        incognito.Click += async (_, _) =>
+        {
+            var on = !row.Info.Incognito;
+            if (on && MessageBox.Show(Window.GetWindow(this)!,
+                    $"Stop recording {row.Name}'s network history?\n\nIts past usage and connections are deleted, and from now on its traffic only " +
+                    "counts toward the totals. The firewall still applies to it.",
+                    "NetMonitor", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+                return;
+            await App.Service.SendAsync(new Request { Op = Ops.SetIncognito, AppKey = row.Key, Flag = on });
+            await RefreshAppsAsync();
+        };
+        menu.Items.Add(incognito);
+
+        if (row.Path is { } path && File.Exists(path))
+        {
+            var open = new MenuItem { Header = "Open file location", Icon = Glyph("\uE838") };
+            open.Click += (_, _) => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
+            menu.Items.Add(open);
+        }
+        menu.IsOpen = true;
+    }
+
+    private async Task SetModeAsync(FirewallRowVm row, int mode, int seconds)
+    {
+        if (row.Busy)
+            return;
+        row.Busy = true;
+        try
+        {
+            var response = await App.Service.SendAsync(new Request { Op = Ops.SetAppMode, AppKey = row.Key, Mode = mode, Seconds = seconds });
+            if (!response.Ok)
+            {
+                MessageBox.Show(Window.GetWindow(this)!, response.Error, "NetMonitor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            row.Mode = mode;
+        }
+        finally
+        {
+            row.Busy = false;
+        }
+        await RefreshAppsAsync();
+    }
+
+    private void Blocked_Click(object sender, RoutedEventArgs e) =>
+        new BlockedWindow { Owner = Window.GetWindow(this) }.Show();
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {

@@ -61,6 +61,13 @@ internal sealed class MonitorEngine : IDisposable
     public ServiceSettings Settings { get; set; }
     /// <summary>Ask to connect only blocks new apps while NetMonitor's firewall is switched on.</summary>
     public Func<bool> FirewallEnabled { get; set; } = () => true;
+    /// <summary>Called (on the tick thread) the first time in a session an app with a file uses the network.</summary>
+    public Action<string>? AppSeen { get; set; }
+    /// <summary>Apps kept out of history: their traffic counts in the totals only.</summary>
+    public HashSet<long> Incognito { get; set; } = [];
+    private readonly HashSet<string> _seenThisSession = [];
+    private long _seenResetAt;
+    private readonly Dictionary<string, string> _remoteDesktopAlerts = new();
     public long StartedAt { get; } = ByteFormat.UnixNow();
     public string? CaptureError { get; private set; }
 
@@ -215,12 +222,28 @@ internal sealed class MonitorEngine : IDisposable
             Flush();
         _pendingMinute = minute;
 
+        // Files are checked again every six hours, so an app replaced while running is noticed too.
+        if (now - _seenResetAt >= 6 * 3600)
+        {
+            _seenResetAt = now;
+            _seenThisSession.Clear();
+        }
+
         long totalIn = 0, totalOut = 0;
+        var incognito = Incognito;
         foreach (var (flow, counter) in flows)
         {
             var app = _resolver.Resolve(flow.Pid);
             var appId = EnsureApp(app, now);
             var hostId = EnsureHost(flow);
+            totalIn += counter.In;
+            totalOut += counter.Out;
+            if (app.Path is not null && _seenThisSession.Add(app.Key))
+                AppSeen?.Invoke(app.Key);
+            if (flow.LocalPort == 3389)
+                OnRemoteDesktop(flow, now);
+            if (incognito.Contains(appId))
+                continue;
 
             ref var pending = ref CollectionsMarshal.GetValueRefOrAddDefault(_pending, (appId, hostId), out _);
             pending.In += counter.In;
@@ -238,9 +261,6 @@ internal sealed class MonitorEngine : IDisposable
                 ref var window = ref CollectionsMarshal.GetValueRefOrAddDefault(_windowOut, app.Key, out _);
                 window = (app, window.Out + counter.Out);
             }
-
-            totalIn += counter.In;
-            totalOut += counter.Out;
         }
         flows.Clear();
         _spare = flows;
@@ -285,6 +305,24 @@ internal sealed class MonitorEngine : IDisposable
             if (_hostIdsByIp.TryGetValue(update.Ip, out var hostId))
                 _store.SetHostDomain(hostId, update.Domain);
         }
+    }
+
+    /// <summary>Traffic on local port 3389 means someone is connected to this PC with Remote Desktop.</summary>
+    private void OnRemoteDesktop(FlowKey flow, long now)
+    {
+        if (!Settings.AlertNetworkChanges)
+            return;
+        var address = TrafficAggregator.ToAddress(flow.AddrHi, flow.AddrLo);
+        var ip = address.ToString();
+        var day = DateTime.Now.ToString("yyyy-MM-dd");
+        if (_remoteDesktopAlerts.GetValueOrDefault(ip) == day)
+            return;
+        _remoteDesktopAlerts[ip] = day;
+        var country = _geo.Lookup(address);
+        var from = country is null or GeoIpDatabase.LocalNetwork ? ip : $"{ip} ({country})";
+        _store.AddAlert(AlertKinds.Network, $"Remote Desktop connection from {from}",
+            "Someone is connected to this PC with Remote Desktop. If it isn't you or someone you trust, disconnect the network and " +
+            "turn off Remote Desktop in Windows Settings > System > Remote Desktop.", null);
     }
 
     private void CheckIdleUpload(long now)

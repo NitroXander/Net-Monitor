@@ -33,6 +33,12 @@ public static class Ops
     public const string Totals = "totals";
     public const string Firewall = "firewall";
     public const string SetFirewall = "setFirewall";
+    /// <summary>Hides an app from history (<see cref="Request.Flag"/> on) and deletes what was recorded for it.</summary>
+    public const string SetIncognito = "setIncognito";
+    /// <summary>Looks up the app's file hash on VirusTotal now (needs an API key in settings).</summary>
+    public const string CheckVirusTotal = "checkVirusTotal";
+    /// <summary>Connections Windows Firewall blocked in [From, To] (needs <see cref="ServiceSettings.LogBlocked"/>).</summary>
+    public const string Blocked = "blocked";
 }
 
 /// <summary>Firewall treatment of one app (<see cref="AppInfo.Mode"/>).</summary>
@@ -56,6 +62,10 @@ public sealed class FirewallState
     public List<string> Profiles { get; set; } = [];
     public string ActiveProfile { get; set; } = "";
     public bool Busy { get; set; }
+    /// <summary>The network this PC is on now (Wi-Fi name or adapter name), if any.</summary>
+    public string? Network { get; set; }
+    /// <summary>Profile switched to automatically when this PC joins <see cref="Network"/>.</summary>
+    public string? AutoProfile { get; set; }
 }
 
 /// <summary>One change to <see cref="FirewallState"/>; unset members stay as they are.</summary>
@@ -68,6 +78,8 @@ public sealed class FirewallChange
     /// <summary>Creates a profile that starts with the current rules, and switches to it.</summary>
     public string? CreateProfile { get; set; }
     public string? DeleteProfile { get; set; }
+    /// <summary>Profile to use automatically on the current network; "" stops switching for it.</summary>
+    public string? AutoProfile { get; set; }
 }
 
 /// <summary>Bytes over a time range, with the part exchanged with the local network.</summary>
@@ -90,6 +102,8 @@ public sealed class Request
     public string? Path { get; set; }
     public bool Flag { get; set; }
     public int Mode { get; set; }
+    /// <summary>For <see cref="Ops.SetAppMode"/>: revert after this many seconds; -1 = until restart; 0 = permanent.</summary>
+    public int Seconds { get; set; }
     /// <summary>Search text for <see cref="Ops.ConnectionHistory"/>.</summary>
     public string? Text { get; set; }
     public ServiceSettings? Settings { get; set; }
@@ -117,6 +131,7 @@ public sealed class Response
     public ProtectionStatus? Protection { get; set; }
     public FirewallState? Firewall { get; set; }
     public TrafficTotals? Totals { get; set; }
+    public List<BlockedInfo>? Blocked { get; set; }
 
     public static Response Fail(string error) => new() { Ok = false, Error = error };
 }
@@ -153,6 +168,34 @@ public sealed class AppInfo
     public long FirstSeen { get; set; }
     public bool Blocked { get; set; }
     public int Mode { get; set; }
+    /// <summary>Unix time the temporary <see cref="Mode"/> ends; -1 = at restart; 0 = not temporary.</summary>
+    public long TempUntil { get; set; }
+    public bool Incognito { get; set; }
+    public string? Sha256 { get; set; }
+    /// <summary>Publisher from the file's Authenticode signature, if signed.</summary>
+    public string? Signer { get; set; }
+    /// <summary>VirusTotal engines that flag the file; null = no result (see <see cref="VtNote"/>).</summary>
+    public int? VtMalicious { get; set; }
+    public int VtTotal { get; set; }
+    public long VtCheckedAt { get; set; }
+    /// <summary>Why there is no result: queued, not known to VirusTotal, or an error.</summary>
+    public string? VtNote { get; set; }
+}
+
+/// <summary>A connection attempt Windows Firewall blocked (Windows audit event 5157).</summary>
+public sealed class BlockedInfo
+{
+    public long Time { get; set; }
+    public string? AppPath { get; set; }
+    /// <summary>"In" or "Out".</summary>
+    public string Direction { get; set; } = "";
+    public string RemoteIp { get; set; } = "";
+    public int RemotePort { get; set; }
+    public int LocalPort { get; set; }
+    public string Protocol { get; set; } = "";
+    public string? Country { get; set; }
+    /// <summary>Identical attempts within a minute are counted together.</summary>
+    public int Count { get; set; }
 }
 
 /// <summary>One connection: an app talking to one remote address and port (TCP) or remote port (UDP).</summary>
@@ -228,6 +271,8 @@ public sealed class UsageRow
     public string? Path { get; set; }
     public long In { get; set; }
     public long Out { get; set; }
+    /// <summary>Two-letter country code for host rows (from the offline GeoIP database).</summary>
+    public string? Country { get; set; }
 }
 
 public sealed class AlertInfo
@@ -266,6 +311,21 @@ public sealed class ServiceSettings
     public List<string> BlockedDomains { get; set; } = [];
     /// <summary>ISO country codes blocked in Windows Firewall for all apps.</summary>
     public List<string> BlockedCountries { get; set; } = [];
+    public bool AlertNewDevice { get; set; } = true;
+    /// <summary>Router hardware address (ARP spoofing) and DNS server changes, and incoming Remote Desktop.</summary>
+    public bool AlertNetworkChanges { get; set; } = true;
+    /// <summary>An app's file changed and is no longer signed by the same publisher (or is unsigned).</summary>
+    public bool AlertAppChanges { get; set; } = true;
+    /// <summary>Records connections Windows Firewall blocks (turns on Windows' firewall auditing).</summary>
+    public bool LogBlocked { get; set; }
+    /// <summary>
+    /// The user's own VirusTotal key. Never sent back to the UI (<see cref="VirusTotalKeySet"/> says whether one is saved);
+    /// when saving, null keeps the stored key and "" removes it.
+    /// </summary>
+    public string? VirusTotalApiKey { get; set; }
+    public bool VirusTotalKeySet { get; set; }
+    /// <summary>Look up every new app's file hash automatically.</summary>
+    public bool VirusTotalAuto { get; set; } = true;
 }
 
 /// <summary>Kinds of <see cref="AlertInfo.Kind"/> the UI treats specially.</summary>
@@ -279,6 +339,11 @@ public static class AlertKinds
     public const string Startup = "startup";
     public const string Hosts = "hosts";
     public const string DnsBypass = "dnsBypass";
+    public const string NewDevice = "newDevice";
+    /// <summary>Router address or DNS server changes, proxy changes, incoming Remote Desktop.</summary>
+    public const string Network = "network";
+    public const string AppChanged = "appChanged";
+    public const string VirusTotal = "virusTotal";
 }
 
 /// <summary>Traffic so far in the current day and month (local time), for the data limit display.</summary>

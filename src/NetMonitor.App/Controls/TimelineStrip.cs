@@ -17,11 +17,17 @@ public sealed class TimelineStrip : FrameworkElement
 
     private GraphPoint[] _points = [];
     private double _start, _end = 1, _windowStart, _windowEnd = 1;
-    private bool _dragging;
+    private const double EdgeGrab = 6;
+    private enum Drag { None, Move, Left, Right }
+    private Drag _drag;
     private double _grabOffset;
 
     /// <summary>Raised while dragging with the requested window end time; the owner clamps and calls <see cref="SetWindow"/>.</summary>
     public event Action<double>? WindowMoved;
+    /// <summary>Raised while an edge of the window is dragged, with the requested start and end; the owner clamps and calls <see cref="SetWindow"/>.</summary>
+    public event Action<double, double>? WindowResized;
+    /// <summary>Raised on double-click: go back to the window of the selected range.</summary>
+    public event Action? WindowReset;
     /// <summary>Raised when a drag ends.</summary>
     public event Action? WindowReleased;
 
@@ -52,30 +58,70 @@ public sealed class TimelineStrip : FrameworkElement
 
     private double Time(double x) => _start + x / Math.Max(1, ActualWidth) * (_end - _start);
 
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    /// <summary>Which edge of the window (if any) is under the pointer; only in the graph band, so the knob below still moves it.</summary>
+    private Drag EdgeAt(Point p)
     {
-        var x = e.GetPosition(this).X;
+        if (p.Y > GraphHeight + 2)
+            return Drag.None;
         var left = X(_windowStart);
         var right = X(_windowEnd);
+        // A narrow window keeps a grabbable middle by splitting the edge zones.
+        var grab = Math.Min(EdgeGrab, Math.Max(2, (right - left) / 3));
+        if (Math.Abs(p.X - left) <= grab)
+            return Drag.Left;
+        if (Math.Abs(p.X - right) <= grab)
+            return Drag.Right;
+        return Drag.None;
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2)
+        {
+            WindowReset?.Invoke();
+            e.Handled = true;
+            return;
+        }
+        var position = e.GetPosition(this);
+        var x = position.X;
+        var left = X(_windowStart);
+        var right = X(_windowEnd);
+        _drag = EdgeAt(position);
+        CaptureMouse();
+        e.Handled = true;
+        if (_drag != Drag.None)
+            return;
         // Grabbing inside the window keeps the pointer where it is; clicking elsewhere centres the window there.
         _grabOffset = x >= left - 4 && x <= right + 4 ? right - x : (right - left) / 2;
-        _dragging = true;
-        CaptureMouse();
+        _drag = Drag.Move;
         WindowMoved?.Invoke(Time(x + _grabOffset));
-        e.Handled = true;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (_dragging)
-            WindowMoved?.Invoke(Time(e.GetPosition(this).X + _grabOffset));
+        var position = e.GetPosition(this);
+        switch (_drag)
+        {
+            case Drag.Move:
+                WindowMoved?.Invoke(Time(position.X + _grabOffset));
+                break;
+            case Drag.Left:
+                WindowResized?.Invoke(Math.Min(Time(position.X), _windowEnd), _windowEnd);
+                break;
+            case Drag.Right:
+                WindowResized?.Invoke(_windowStart, Math.Max(Time(position.X), _windowStart));
+                break;
+            default:
+                Cursor = EdgeAt(position) != Drag.None ? Cursors.SizeWE : Cursors.Hand;
+                break;
+        }
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        if (!_dragging)
+        if (_drag == Drag.None)
             return;
-        _dragging = false;
+        _drag = Drag.None;
         ReleaseMouseCapture();
         WindowReleased?.Invoke();
     }
@@ -106,6 +152,9 @@ public sealed class TimelineStrip : FrameworkElement
         var edge = new Pen(palette.Accent, 1.5);
         edge.Freeze();
         dc.DrawRectangle(null, edge, new Rect(left, 0.75, Math.Max(2, right - left), GraphHeight - 1.5));
+        // Grips on both edges show that the window can be stretched.
+        foreach (var gripX in new[] { left, right })
+            dc.DrawRoundedRectangle(palette.Accent, null, new Rect(Math.Clamp(gripX, 2, width - 2) - 2, GraphHeight / 2 - 7, 4, 14), 2, 2);
 
         var trackY = GraphHeight + KnobRadius + 2;
         var track = new Pen(palette.Grid.Brush, 3) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };

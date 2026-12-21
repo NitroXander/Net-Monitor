@@ -51,7 +51,7 @@ internal static class DeviceScanner
         return devices;
     }
 
-    private static unsafe List<DeviceInfo> ReadArpTable()
+    public static unsafe List<DeviceInfo> ReadArpTable()
     {
         var result = new List<DeviceInfo>();
         uint size = 0;
@@ -167,7 +167,7 @@ internal static class DeviceScanner
         await Task.WhenAll(workers);
     }
 
-    private static unsafe string? Resolve(IPAddress target)
+    public static unsafe string? Resolve(IPAddress target)
     {
         var mac = stackalloc byte[8];
         uint length = 8;

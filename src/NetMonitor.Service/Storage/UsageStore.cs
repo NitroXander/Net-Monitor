@@ -61,7 +61,28 @@ internal sealed class UsageStore : IDisposable
             app_key TEXT NOT NULL,
             mode INTEGER NOT NULL,
             PRIMARY KEY(profile, app_key)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS devices(
+            network TEXT NOT NULL,
+            mac TEXT NOT NULL,
+            ip TEXT NOT NULL,
+            first_seen INTEGER NOT NULL,
+            last_seen INTEGER NOT NULL,
+            PRIMARY KEY(network, mac)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS blocked(
+            id INTEGER PRIMARY KEY,
+            time INTEGER NOT NULL,
+            app_path TEXT,
+            direction TEXT NOT NULL,
+            remote_ip TEXT NOT NULL,
+            remote_port INTEGER NOT NULL,
+            local_port INTEGER NOT NULL,
+            protocol TEXT NOT NULL,
+            count INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS ix_blocked_time ON blocked(time);
         """;
+
+    private const string AppColumns =
+        "key, name, path, first_seen, blocked, mode, temp_until, incognito, sha256, signer, vt_malicious, vt_total, vt_checked, vt_note";
 
     private readonly SqliteConnection _db;
     private readonly Lock _lock = new();
@@ -79,7 +100,14 @@ internal sealed class UsageStore : IDisposable
 
     private void Migrate()
     {
-        foreach (var (table, column, type) in new[] { ("hosts", "country", "TEXT"), ("hosts", "domain", "TEXT"), ("apps", "mode", "INTEGER NOT NULL DEFAULT 0") })
+        foreach (var (table, column, type) in new[]
+                 {
+                     ("hosts", "country", "TEXT"), ("hosts", "domain", "TEXT"), ("apps", "mode", "INTEGER NOT NULL DEFAULT 0"),
+                     ("apps", "temp_until", "INTEGER NOT NULL DEFAULT 0"), ("apps", "temp_revert", "INTEGER NOT NULL DEFAULT 0"),
+                     ("apps", "incognito", "INTEGER NOT NULL DEFAULT 0"), ("apps", "file_stamp", "TEXT"), ("apps", "sha256", "TEXT"),
+                     ("apps", "signer", "TEXT"), ("apps", "vt_malicious", "INTEGER"), ("apps", "vt_total", "INTEGER NOT NULL DEFAULT 0"),
+                     ("apps", "vt_checked", "INTEGER NOT NULL DEFAULT 0"), ("apps", "vt_note", "TEXT"),
+                 })
         {
             long exists;
             lock (_lock)
@@ -573,19 +601,214 @@ internal sealed class UsageStore : IDisposable
     {
         lock (_lock)
         {
-            using var cmd = Command("SELECT key, name, path, first_seen, blocked, mode FROM apps ORDER BY name COLLATE NOCASE");
+            using var cmd = Command($"SELECT {AppColumns} FROM apps ORDER BY name COLLATE NOCASE");
             using var reader = cmd.ExecuteReader();
             var result = new List<AppInfo>();
             while (reader.Read())
+                result.Add(ReadApp(reader));
+            return result;
+        }
+    }
+
+    public AppInfo? App(string key)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command($"SELECT {AppColumns} FROM apps WHERE key = $k", ("$k", key));
+            using var reader = cmd.ExecuteReader();
+            return reader.Read() ? ReadApp(reader) : null;
+        }
+    }
+
+    private static AppInfo ReadApp(SqliteDataReader reader) => new()
+    {
+        Key = reader.GetString(0),
+        Name = reader.GetString(1),
+        Path = reader.IsDBNull(2) ? null : reader.GetString(2),
+        FirstSeen = reader.GetInt64(3),
+        Blocked = reader.GetInt64(4) != 0,
+        Mode = reader.GetInt32(5),
+        TempUntil = reader.GetInt64(6),
+        Incognito = reader.GetInt64(7) != 0,
+        Sha256 = reader.IsDBNull(8) ? null : reader.GetString(8),
+        Signer = reader.IsDBNull(9) ? null : reader.GetString(9),
+        VtMalicious = reader.IsDBNull(10) ? null : reader.GetInt32(10),
+        VtTotal = reader.GetInt32(11),
+        VtCheckedAt = reader.GetInt64(12),
+        VtNote = reader.IsDBNull(13) ? null : reader.GetString(13),
+    };
+
+    /// <summary>Starts or ends (<paramref name="until"/> = 0) a temporary mode that reverts to <paramref name="revertMode"/>.</summary>
+    public void SetTemp(string key, long until, int revertMode)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command("UPDATE apps SET temp_until = $u, temp_revert = $r WHERE key = $k", ("$u", until), ("$r", revertMode), ("$k", key));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public int TempRevertMode(string key)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command("SELECT temp_revert FROM apps WHERE key = $k", ("$k", key));
+            return cmd.ExecuteScalar() is long mode ? (int)mode : AppModes.Allow;
+        }
+    }
+
+    public void ClearTemps() => Execute("UPDATE apps SET temp_until = 0 WHERE temp_until <> 0");
+
+    /// <summary>Temporary modes that are over: ended before <paramref name="now"/>, or "until restart" when <paramref name="restart"/>.</summary>
+    public List<(string Key, int RevertMode)> ExpiredTemps(long now, bool restart)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command(
+                "SELECT key, temp_revert FROM apps WHERE (temp_until > 0 AND temp_until <= $n) OR ($r = 1 AND temp_until = -1)",
+                ("$n", now), ("$r", restart ? 1 : 0));
+            using var reader = cmd.ExecuteReader();
+            var result = new List<(string, int)>();
+            while (reader.Read())
+                result.Add((reader.GetString(0), reader.GetInt32(1)));
+            return result;
+        }
+    }
+
+    public HashSet<long> IncognitoAppIds()
+    {
+        lock (_lock)
+        {
+            using var cmd = Command("SELECT id FROM apps WHERE incognito = 1");
+            using var reader = cmd.ExecuteReader();
+            var result = new HashSet<long>();
+            while (reader.Read())
+                result.Add(reader.GetInt64(0));
+            return result;
+        }
+    }
+
+    /// <summary>Turns incognito on or off; turning it on also deletes the traffic and connections recorded for the app.</summary>
+    public void SetIncognito(string key, bool on)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command(
+                "UPDATE apps SET incognito = $on WHERE key = $k;" +
+                (on ? "DELETE FROM usage WHERE app_id = (SELECT id FROM apps WHERE key = $k);" +
+                      "DELETE FROM connections WHERE app_id = (SELECT id FROM apps WHERE key = $k);" : ""),
+                ("$on", on ? 1 : 0), ("$k", key));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Size and time stamp, hash and signer last recorded for the app's file.</summary>
+    public (string? Stamp, string? Sha256, string? Signer) AppFile(string key)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command("SELECT file_stamp, sha256, signer FROM apps WHERE key = $k", ("$k", key));
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read())
+                return (null, null, null);
+            return (reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2));
+        }
+    }
+
+    /// <summary>Records the file's current hash; a new hash clears the VirusTotal result, which belonged to the old file.</summary>
+    public void SetAppFile(string key, string stamp, string sha256, string? signer)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command(
+                "UPDATE apps SET vt_malicious = CASE WHEN sha256 IS $h THEN vt_malicious END, " +
+                "vt_total = CASE WHEN sha256 IS $h THEN vt_total ELSE 0 END, vt_checked = CASE WHEN sha256 IS $h THEN vt_checked ELSE 0 END, " +
+                "vt_note = CASE WHEN sha256 IS $h THEN vt_note END, file_stamp = $s, sha256 = $h, signer = $g WHERE key = $k",
+                ("$s", stamp), ("$h", sha256), ("$g", signer), ("$k", key));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void SetVirusTotal(string key, string sha256, int? malicious, int total, long checkedAt, string? note)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command(
+                "UPDATE apps SET vt_malicious = $m, vt_total = $t, vt_checked = $c, vt_note = $n WHERE key = $k AND sha256 = $h",
+                ("$m", malicious), ("$t", total), ("$c", checkedAt), ("$n", note), ("$k", key), ("$h", sha256));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Marks the device as seen on the network; returns true the first time it is seen there.</summary>
+    public bool TouchDevice(string network, string mac, string ip, long now)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command(
+                "INSERT INTO devices(network, mac, ip, first_seen, last_seen) VALUES($n, $m, $ip, $t, $t) " +
+                "ON CONFLICT(network, mac) DO UPDATE SET ip = excluded.ip, last_seen = excluded.last_seen RETURNING first_seen",
+                ("$n", network), ("$m", mac), ("$ip", ip), ("$t", now));
+            return (long)cmd.ExecuteScalar()! == now;
+        }
+    }
+
+    public void AddBlocked(IEnumerable<BlockedInfo> rows)
+    {
+        lock (_lock)
+        {
+            using var tx = _db.BeginTransaction();
+            using var cmd = Command(
+                "INSERT INTO blocked(time, app_path, direction, remote_ip, remote_port, local_port, protocol, count) " +
+                "VALUES($t, $a, $d, $ip, $rp, $lp, $p, $c)");
+            cmd.Transaction = tx;
+            var pt = cmd.Parameters.Add("$t", SqliteType.Integer);
+            var pa = cmd.Parameters.Add("$a", SqliteType.Text);
+            var pd = cmd.Parameters.Add("$d", SqliteType.Text);
+            var pip = cmd.Parameters.Add("$ip", SqliteType.Text);
+            var prp = cmd.Parameters.Add("$rp", SqliteType.Integer);
+            var plp = cmd.Parameters.Add("$lp", SqliteType.Integer);
+            var pp = cmd.Parameters.Add("$p", SqliteType.Text);
+            var pc = cmd.Parameters.Add("$c", SqliteType.Integer);
+            foreach (var row in rows)
             {
-                result.Add(new AppInfo
+                pt.Value = row.Time;
+                pa.Value = (object?)row.AppPath ?? DBNull.Value;
+                pd.Value = row.Direction;
+                pip.Value = row.RemoteIp;
+                prp.Value = row.RemotePort;
+                plp.Value = row.LocalPort;
+                pp.Value = row.Protocol;
+                pc.Value = row.Count;
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    public List<BlockedInfo> Blocked(long from, long to, int limit)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command(
+                "SELECT time, app_path, direction, remote_ip, remote_port, local_port, protocol, count FROM blocked " +
+                "WHERE time >= $f AND time <= $t ORDER BY time DESC, id DESC LIMIT $l",
+                ("$f", from), ("$t", to), ("$l", limit));
+            using var reader = cmd.ExecuteReader();
+            var result = new List<BlockedInfo>();
+            while (reader.Read())
+            {
+                result.Add(new BlockedInfo
                 {
-                    Key = reader.GetString(0),
-                    Name = reader.GetString(1),
-                    Path = reader.IsDBNull(2) ? null : reader.GetString(2),
-                    FirstSeen = reader.GetInt64(3),
-                    Blocked = reader.GetInt64(4) != 0,
-                    Mode = reader.GetInt32(5),
+                    Time = reader.GetInt64(0),
+                    AppPath = reader.IsDBNull(1) ? null : reader.GetString(1),
+                    Direction = reader.GetString(2),
+                    RemoteIp = reader.GetString(3),
+                    RemotePort = reader.GetInt32(4),
+                    LocalPort = reader.GetInt32(5),
+                    Protocol = reader.GetString(6),
+                    Count = reader.GetInt32(7),
                 });
             }
             return result;
@@ -696,6 +919,12 @@ internal sealed class UsageStore : IDisposable
                     case "blockMalware": settings.BlockMalware = value == "1"; break;
                     case "blockedDomains": settings.BlockedDomains = SplitList(value); break;
                     case "blockedCountries": settings.BlockedCountries = SplitList(value); break;
+                    case "alertNewDevice": settings.AlertNewDevice = value == "1"; break;
+                    case "alertNetworkChanges": settings.AlertNetworkChanges = value == "1"; break;
+                    case "alertAppChanges": settings.AlertAppChanges = value == "1"; break;
+                    case "logBlocked": settings.LogBlocked = value == "1"; break;
+                    case "virusTotalApiKey": settings.VirusTotalApiKey = value.Length > 0 ? value : null; break;
+                    case "virusTotalAuto": settings.VirusTotalAuto = value == "1"; break;
                 }
             }
         }
@@ -711,14 +940,19 @@ internal sealed class UsageStore : IDisposable
                 "INSERT INTO settings(key, value) VALUES('alertOnNewApp', $a), ('retentionDays', $r), ('askToConnect', $ask), " +
                 "('alertIdleUpload', $idle), ('alertUnusualTraffic', $unusual), ('alertSystemChanges', $sys), " +
                 "('dailyLimitMb', $day), ('monthlyLimitMb', $month), ('alertDnsBypass', $dns), ('blockAds', $ads), " +
-                "('blockMalware', $malware), ('blockedDomains', $domains), ('blockedCountries', $countries) " +
+                "('blockMalware', $malware), ('blockedDomains', $domains), ('blockedCountries', $countries), " +
+                "('alertNewDevice', $device), ('alertNetworkChanges', $network), ('alertAppChanges', $appChanges), " +
+                "('logBlocked', $logBlocked), ('virusTotalApiKey', $vtKey), ('virusTotalAuto', $vtAuto) " +
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 ("$a", Bit(settings.AlertOnNewApp)), ("$r", settings.RetentionDays.ToString()), ("$ask", Bit(settings.AskToConnect)),
                 ("$idle", Bit(settings.AlertIdleUpload)), ("$unusual", Bit(settings.AlertUnusualTraffic)),
                 ("$sys", Bit(settings.AlertSystemChanges)), ("$day", settings.DailyLimitMb.ToString()),
                 ("$month", settings.MonthlyLimitMb.ToString()), ("$dns", Bit(settings.AlertDnsBypass)),
                 ("$ads", Bit(settings.BlockAds)), ("$malware", Bit(settings.BlockMalware)),
-                ("$domains", string.Join('\n', settings.BlockedDomains)), ("$countries", string.Join('\n', settings.BlockedCountries)));
+                ("$domains", string.Join('\n', settings.BlockedDomains)), ("$countries", string.Join('\n', settings.BlockedCountries)),
+                ("$device", Bit(settings.AlertNewDevice)), ("$network", Bit(settings.AlertNetworkChanges)),
+                ("$appChanges", Bit(settings.AlertAppChanges)), ("$logBlocked", Bit(settings.LogBlocked)),
+                ("$vtKey", settings.VirusTotalApiKey ?? ""), ("$vtAuto", Bit(settings.VirusTotalAuto)));
             cmd.ExecuteNonQuery();
         }
     }
@@ -731,7 +965,8 @@ internal sealed class UsageStore : IDisposable
         lock (_lock)
         {
             using var cmd = Command(
-                "DELETE FROM usage WHERE minute < $m; DELETE FROM alerts WHERE time < $t; DELETE FROM connections WHERE last_seen < $t;",
+                "DELETE FROM usage WHERE minute < $m; DELETE FROM alerts WHERE time < $t; DELETE FROM connections WHERE last_seen < $t; " +
+                "DELETE FROM blocked WHERE time < $t;",
                 ("$m", olderThanUnix / 60), ("$t", olderThanUnix));
             cmd.ExecuteNonQuery();
         }

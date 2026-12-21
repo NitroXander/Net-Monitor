@@ -45,9 +45,9 @@ Built to stay small: a native background service plus a tray UI that frees its m
 
 | Tab | What it does |
 | --- | --- |
-| **Traffic Monitor** | Four views of the same time range. **Graph**: live incoming/outgoing traffic with smooth curves and app bubbles where an app starts using the network. **Usage**: Apps, Hosts, Traffic Type (HTTPS, DNS, QUIC…) and Countries side by side. **Map**: which countries your apps talk to, with curved lines from your location. **Connections**: every connection live, plus searchable history with CSV export. Pick 5 minutes, 3 hours, 24 hours, 7 or 30 days, or a calendar day/week/month, filter by app, and drag the timeline strip at the bottom to look back. The footer shows download/upload totals, a split gauge, and Internet (WAN) versus local network (LAN) traffic. |
-| **Firewall Protect** | Turn the firewall on or off, switch **profiles** (Home, Public Wi-Fi, Work or your own; each remembers its own rules) and pick a mode: **Click to Block**, **Ask to Connect** or **Block All**. Every app is listed under Apps, Windows and services, or Uninstalled apps, with separate **In** and **Out** connection pills (Allowed / Blocked / Local network only), the hosts it talks to and its recent traffic. |
-| **Log Analysis** | Alerts grouped by day with unread highlighting and a badge on the tab: new apps, apps blocked by ask-to-connect, uploads while you're away, unusual traffic, data limits, start-up entries, hosts file changes and encrypted DNS. Filter by type, mark all as read. |
+| **Traffic Monitor** | Four views of the same time range. **Graph**: live incoming/outgoing traffic with smooth curves and app bubbles where an app starts using the network. **Usage**: Apps, Hosts, Traffic Type (HTTPS, DNS, QUIC…) and Countries side by side. **Map**: which countries your apps talk to, with curved lines from your location. **Connections**: every connection live, plus searchable history with CSV export. Pick 5 minutes, 3 hours, 24 hours, 7 or 30 days, or a calendar day/week/month, filter by app, and drag the timeline strip at the bottom to look back. Drag either edge of the highlighted window to pick a custom range; double-click the strip to go back to the selected range. The footer shows download/upload totals, a split gauge, and Internet (WAN) versus local network (LAN) traffic. |
+| **Firewall Protect** | Turn the firewall on or off, switch **profiles** (Home, Public Wi-Fi, Work or your own; each remembers its own rules) and pick a mode: **Click to Block**, **Ask to Connect** or **Block All**. Every app is listed under Apps, Windows and services, or Uninstalled apps, with separate **In** and **Out** connection pills (Allowed / Blocked / Local network only), the hosts it talks to and its recent traffic. Click an app to expand every host it exchanged data with (country, downloaded, uploaded, connected now) for the last hour, 24 hours, 7 or 30 days. Right-click an app to block or allow it **temporarily** (1 hour, 8 hours or until restart), check it with **VirusTotal**, hide it from history (**incognito**) or open its folder. A profile can be set to switch on **automatically** when the PC joins a given network, and **Blocked connections** lists the attempts the Windows firewall stopped. |
+| **Log Analysis** | Alerts grouped by day with unread highlighting and a badge on the tab: new apps, apps blocked by ask-to-connect, uploads while you're away, unusual traffic, data limits, start-up entries, hosts file changes, encrypted DNS, new devices on your network, network security changes, changed app files and VirusTotal detections. Filter by type, mark all as read. |
 | **Network Scanner** | Devices on your local network (router, this computer, phones with private Wi-Fi addresses and others), found with an ARP sweep that catches phones that ignore ping. Shows the Wi-Fi name, search, and optional auto-scan every 10 minutes. |
 | **Hardware Resources** | Live CPU, memory, disk read/write, GPU load and GPU memory for the last five minutes. |
 
@@ -64,6 +64,14 @@ Protection and alerts:
 - **Block lists** — optional ads/trackers ([StevenBlack hosts](https://github.com/StevenBlack/hosts)) and malware ([URLhaus](https://urlhaus.abuse.ch)) lists plus your own domains, written to a NetMonitor section of the hosts file so they apply to every app that uses Windows DNS. Refreshed weekly.
 - **Country blocking** — block all traffic to and from chosen countries with Windows Firewall rules built from the offline GeoIP database.
 - **DNS bypass detection** — connections that use encrypted DNS (DoH to well-known resolvers, DNS over TLS) or an app's own DNS server are flagged in Connections, with an alert for encrypted DNS, which also escapes the block lists.
+- **New devices** — the service scans the local network every 5 minutes and alerts when a device it hasn't seen on that network joins. The first scan of a network learns its devices silently.
+- **Network security** — alerts when the router's hardware address changes on the same connection (a sign of ARP spoofing), when the DNS servers of a known network change, when the Windows or a user's proxy settings change, and when someone connects to this PC with Remote Desktop.
+- **App file changes** — each app's file is hashed (SHA-256) and its signature checked when it first uses the network. You get an alert if a file loses its signature, is signed by someone else, or an unsigned file changes. Normal signed updates are silent.
+- **VirusTotal (bring your own key)** — paste a free [VirusTotal API key](https://www.virustotal.com/gui/join-us) in *Settings → Protect* and apps are looked up by hash, never uploaded. Results show as a badge on each app (green when clean), with an alert when 3 or more engines flag one. Lookups stay within the free limits (4 a minute, 500 a day) and are repeated every 30 days.
+- **Temporary rules** — block or allow an app for 1 hour, 8 hours or until restart; it then returns to its previous setting.
+- **Automatic profiles** — tie a firewall profile to a network (identified by its router), and NetMonitor switches to it whenever you join.
+- **Incognito apps** — keep chosen apps out of the history; their traffic still counts in the totals.
+- **Blocked connections log** — optional. Turns on the Windows "Filtering Platform Connection" failure audit and lists blocked attempts (app, direction, address, port, attempts) for the last hour to 30 days.
 
 Also:
 
@@ -288,6 +296,7 @@ Net-Monitor/
 - Domain names come from DNS lookups Windows already makes; NetMonitor only reads the answers locally and stores the name next to the IP.
 - Block lists are downloaded only when you turn them on (from `raw.githubusercontent.com` and `urlhaus.abuse.ch`), then weekly.
 - Connection history (app, remote address, port, bytes, start and end time) is kept for the same retention period as usage history.
+- VirusTotal is only contacted if you add your own API key. Only SHA-256 hashes of app files are sent (to `www.virustotal.com`), never the files. The key stays in the service's database and is never sent back to the UI.
 
 ## Performance
 
@@ -325,7 +334,7 @@ Details of any failed request are written to `service.log`.
 - Signed installer
 - Ask-to-connect per domain (needs a Windows Filtering Platform driver)
 - Wildcard domain blocking (subdomains), which the hosts file can't do
-- Per-network profiles (different rules on home and public Wi-Fi)
+- Per-app bandwidth limits (needs a Windows Filtering Platform driver)
 
 Ideas and pull requests are welcome.
 

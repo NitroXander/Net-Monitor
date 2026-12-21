@@ -78,6 +78,10 @@
                     <ComboBoxItem Content="Data plan" Tag="dataLimit" />
                     <ComboBoxItem Content="System changes" Tag="system" />
                     <ComboBoxItem Content="Encrypted DNS" Tag="dnsBypass" />
+                    <ComboBoxItem Content="New devices" Tag="newDevice" />
+                    <ComboBoxItem Content="Network security" Tag="network" />
+                    <ComboBoxItem Content="App file changed" Tag="appChanged" />
+                    <ComboBoxItem Content="VirusTotal" Tag="virusTotal" />
                 </ComboBox>
                 <TextBlock x:Name="SummaryText" Style="{StaticResource SubText}" Margin="14,0,0,0" VerticalAlignment="Center" />
             </StackPanel>

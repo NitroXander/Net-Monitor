@@ -33,6 +33,9 @@ internal sealed class FirewallPolicy
         store.SetState("firewall.init." + ActiveProfile, "1");
     }
 
+    /// <summary>The network the PC is on now, from <see cref="Monitoring.NetworkWatcher"/>.</summary>
+    public Monitoring.NetworkIdentity? Network { get; private set; }
+
     public FirewallState State(bool askToConnect) => new()
     {
         Enabled = Enabled,
@@ -41,7 +44,23 @@ internal sealed class FirewallPolicy
         Profiles = [.. _profiles],
         ActiveProfile = ActiveProfile,
         Busy = _busy,
+        Network = Network?.Name,
+        AutoProfile = Network is { } network ? AutoProfileFor(network.Id) : null,
     };
+
+    private string? AutoProfileFor(string networkId) =>
+        _store.GetState("firewall.auto." + networkId) is { Length: > 0 } profile && _profiles.Contains(profile) ? profile : null;
+
+    /// <summary>Switches to the profile chosen for a network when the PC joins it.</summary>
+    public async Task OnNetworkChangedAsync(Monitoring.NetworkIdentity network)
+    {
+        Network = network;
+        if (AutoProfileFor(network.Id) is { } profile && profile != ActiveProfile)
+        {
+            Log.Info($"Joined {network.Name}: switching to profile {profile}");
+            await ApplyAsync(new FirewallChange { SwitchProfile = profile }, CancellationToken.None);
+        }
+    }
 
     /// <summary>Makes Windows Firewall match the saved state after a restart.</summary>
     public void Reconcile()
@@ -99,6 +118,16 @@ internal sealed class FirewallPolicy
         }
         if (change.SwitchProfile is { } target && target != ActiveProfile && _profiles.Contains(target))
             Switch(target);
+        if (change.AutoProfile is { } auto)
+        {
+            if (Network is not { } network)
+                return "NetMonitor doesn't know which network this PC is on yet.";
+            if (auto.Length > 0 && !_profiles.Contains(auto))
+                return $"There is no profile called \"{auto}\".";
+            _store.SetState("firewall.auto." + network.Id, auto);
+            if (auto.Length > 0 && auto != ActiveProfile)
+                Switch(auto);
+        }
 
         if (change.Enabled is { } enabled && enabled != Enabled)
         {
@@ -123,11 +152,15 @@ internal sealed class FirewallPolicy
     /// <summary>Saves the current modes under the active profile and applies <paramref name="profile"/>'s modes.</summary>
     private void Switch(string profile)
     {
+        // Temporary rules belong to the profile being left; its permanent modes are what gets saved.
         var apps = _store.Apps();
-        _store.SaveProfileModes(ActiveProfile, apps.Select(a => (a.Key, a.Mode)));
+        var reverts = _store.ExpiredTemps(long.MaxValue, restart: true).ToDictionary(t => t.Key, t => t.RevertMode);
+        var permanent = apps.ToDictionary(a => a.Key, a => reverts.TryGetValue(a.Key, out var revert) ? revert : a.Mode);
+        _store.ClearTemps();
+        _store.SaveProfileModes(ActiveProfile, permanent.Select(p => (p.Key, p.Value)));
         // A profile that was never used starts as a copy of the current rules.
         var modes = string.IsNullOrEmpty(_store.GetState("firewall.init." + profile))
-            ? apps.ToDictionary(a => a.Key, a => a.Mode)
+            ? permanent
             : _store.ProfileModes(profile);
         foreach (var app in apps)
         {

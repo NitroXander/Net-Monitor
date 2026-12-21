@@ -119,6 +119,9 @@
                     <CheckBox x:Name="AlertUnusual" Style="{StaticResource Option}" Content="An app uses far more data than it usually does" />
                     <CheckBox x:Name="AlertSystemChanges" Style="{StaticResource Option}" Content="Programs are added to startup or the hosts file changes" />
                     <CheckBox x:Name="AlertDnsBypass" Style="{StaticResource Option}" Content="An app uses encrypted DNS that bypasses Windows (and the block lists)" />
+                    <CheckBox x:Name="AlertNewDevice" Style="{StaticResource Option}" Content="A new device joins my network" />
+                    <CheckBox x:Name="AlertNetworkChanges" Style="{StaticResource Option}" Content="Network security changes: router address (ARP spoofing), DNS servers, proxy settings, incoming Remote Desktop" />
+                    <CheckBox x:Name="AlertAppChanges" Style="{StaticResource Option}" Content="An app's file changes without a matching signed update" />
                     <Button Content="Show test notification" HorizontalAlignment="Left" Margin="0,6,0,0" Click="TestNotification_Click" />
                 </StackPanel>
 
@@ -164,6 +167,25 @@
                     <TextBlock x:Name="CountryStatus" Style="{StaticResource SubText}" TextWrapping="Wrap" />
                     <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,6,0,0"
                                Text="Blocks all traffic to and from the country for every app, with Windows Firewall rules built from the offline GeoIP database. Large countries need many rules and can take a minute to apply. Sites served from a CDN in another country are not affected." />
+
+                    <TextBlock Text="Blocked connections" Style="{StaticResource Section}" />
+                    <CheckBox x:Name="LogBlocked" Style="{StaticResource Option}" Content="Log connections blocked by the Windows firewall" Margin="0" />
+                    <TextBlock Style="{StaticResource Note}"
+                               Text="Turns on the Windows &quot;Filtering Platform Connection&quot; failure audit. Each blocked attempt is written to the Security event log, which can be busy on some networks. See the list with Blocked connections on the Firewall Protect tab." />
+
+                    <TextBlock Text="VirusTotal" Style="{StaticResource Section}" />
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,0,0,8"
+                               Text="Look up apps on VirusTotal with your own free API key. Only each file's SHA-256 hash is sent, never the file. The free key allows 4 lookups a minute and 500 a day; NetMonitor stays under that." />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="API key" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <PasswordBox x:Name="VirusTotalKey" Width="360" Height="30" VerticalContentAlignment="Center" Padding="6,0" />
+                        <Button x:Name="RemoveVirusTotalKey" Content="Remove" Margin="8,0,0,0" Click="RemoveVirusTotalKey_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="VirusTotalStatus" Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    <Button Style="{StaticResource LinkButton}" Content="Get a free API key (virustotal.com)" HorizontalAlignment="Left" Margin="0,4,0,8" Click="VirusTotalJoin_Click" />
+                    <CheckBox x:Name="VirusTotalAuto" Style="{StaticResource Option}" Content="Check apps automatically when they first use the network (and again every 30 days)" />
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap"
+                               Text="Windows' own files are skipped. Right-click any app on the Firewall Protect tab to check it now. You get an alert when 3 or more antivirus engines flag an app." />
                 </StackPanel>
 
                 <!-- Data plan -->

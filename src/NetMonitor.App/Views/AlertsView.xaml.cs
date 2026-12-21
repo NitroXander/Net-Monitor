@@ -28,10 +28,14 @@ public partial class AlertsView : UserControl, IPage
         [AlertKinds.Startup] = ("Startup programs", "\uE7E8", Color.FromRgb(0x13, 0xA8, 0xA8)),
         [AlertKinds.Hosts] = ("Hosts file", "\uE8A5", Color.FromRgb(0xE5, 0x48, 0x4D)),
         [AlertKinds.DnsBypass] = ("Encrypted DNS", "\uE72E", Color.FromRgb(0xF2, 0x9D, 0x38)),
+        [AlertKinds.NewDevice] = ("New device", "\uE772", Color.FromRgb(0x13, 0xA8, 0xA8)),
+        [AlertKinds.Network] = ("Network security", "\uE83D", Color.FromRgb(0xE5, 0x48, 0x4D)),
+        [AlertKinds.AppChanged] = ("App file changed", "\uE7BA", Color.FromRgb(0xF2, 0x9D, 0x38)),
+        [AlertKinds.VirusTotal] = ("VirusTotal", "\uE721", Color.FromRgb(0xE5, 0x48, 0x4D)),
     };
 
     private static readonly HashSet<string> AppKinds =
-        [AlertKinds.NewApp, AlertKinds.AskToConnect, AlertKinds.IdleUpload, AlertKinds.Unusual, AlertKinds.DnsBypass];
+        [AlertKinds.NewApp, AlertKinds.AskToConnect, AlertKinds.IdleUpload, AlertKinds.Unusual, AlertKinds.DnsBypass, AlertKinds.AppChanged, AlertKinds.VirusTotal];
 
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(10) };
     private List<AlertInfo> _alerts = [];
