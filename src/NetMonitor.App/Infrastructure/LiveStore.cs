@@ -12,6 +12,7 @@ public sealed class LiveStore
     private long _lastSeq;
     private long _startedAt;
     private bool _busy;
+    private int _users;
 
     public List<LiveSample> Samples { get; } = new(Capacity);
     public Dictionary<string, AppInfo> Apps { get; } = new();
@@ -24,14 +25,19 @@ public sealed class LiveStore
 
     public LiveStore() => _timer.Tick += async (_, _) => await PollAsync();
 
+    /// <summary>Starts polling; every <see cref="Start"/> (main window, mini viewer) needs a matching <see cref="Stop"/>.</summary>
     public void Start()
     {
+        if (_users++ > 0)
+            return;
         _timer.Start();
         _ = PollAsync();
     }
 
     public void Stop()
     {
+        if (_users == 0 || --_users > 0)
+            return;
         _timer.Stop();
         Samples.Clear();
         Samples.TrimExcess();

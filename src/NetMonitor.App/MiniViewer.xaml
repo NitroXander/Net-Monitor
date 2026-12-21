@@ -1,0 +1,31 @@
+<Window x:Class="NetMonitor.App.MiniViewer"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="clr-namespace:NetMonitor.App.Controls"
+        Title="NetMonitor Mini Viewer" Width="320" Height="118" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
+        Background="Transparent" Topmost="True" ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="12"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <Border Background="{DynamicResource ToastBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="10"
+            Margin="6" Effect="{StaticResource SoftShadow}" MouseLeftButtonDown="Drag" ToolTip="Drag to move. Double-click to open NetMonitor.">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="28" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <DockPanel Margin="10,0,4,0">
+                <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Foreground="{DynamicResource SubTextBrush}" Click="Close_Click"
+                        ToolTip="Close mini viewer" Padding="4">
+                    <TextBlock Text="&#xE711;" Style="{StaticResource Icon}" FontSize="10" Margin="6,0" />
+                </Button>
+                <Ellipse Width="8" Height="8" Fill="{DynamicResource OkBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="All traffic" Style="{StaticResource SubText}" FontWeight="SemiBold" Margin="6,0,0,0" VerticalAlignment="Center" />
+                <TextBlock x:Name="UpText" DockPanel.Dock="Right" Style="{StaticResource SubText}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,6,0" />
+                <TextBlock x:Name="DownText" DockPanel.Dock="Right" Style="{StaticResource SubText}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Border />
+            </DockPanel>
+            <Border Grid.Row="1" CornerRadius="0,0,9,9" ClipToBounds="True">
+                <c:TrafficGraph x:Name="Graph" Compact="True" />
+            </Border>
+        </Grid>
+    </Border>
+</Window>

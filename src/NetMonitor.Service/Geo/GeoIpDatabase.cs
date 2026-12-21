@@ -217,6 +217,9 @@ internal sealed class GeoIpDatabase : IDisposable
     private static byte[] Key(IPAddress address) =>
         (address.AddressFamily == AddressFamily.InterNetwork ? address.MapToIPv6() : address).GetAddressBytes();
 
+    /// <summary>True for addresses on the local network (private, link-local, loopback, multicast).</summary>
+    public static bool IsLocal(IPAddress address) => IsPrivate(UnwrapNat64(address));
+
     private static bool IsPrivate(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6)

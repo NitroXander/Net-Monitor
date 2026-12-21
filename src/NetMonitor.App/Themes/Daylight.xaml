@@ -1,0 +1,34 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Daylight: opaque white surfaces, a pale cyan chart area and soft blue selection. -->
+    <SolidColorBrush x:Key="BgBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="TitleBarBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Panel2Brush" Color="#F1F4F8" />
+    <SolidColorBrush x:Key="LineBrush" Color="#E1E6EE" />
+    <SolidColorBrush x:Key="CardBorderBrush" Color="#E6EBF1" />
+    <SolidColorBrush x:Key="TextBrush" Color="#2B3445" />
+    <SolidColorBrush x:Key="SubTextBrush" Color="#7C879A" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#5B93E8" />
+    <SolidColorBrush x:Key="InBrush" Color="#FFCD2E" />
+    <SolidColorBrush x:Key="OutBrush" Color="#F391C4" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#E5484D" />
+    <SolidColorBrush x:Key="OkBrush" Color="#2FA866" />
+    <SolidColorBrush x:Key="HoverBrush" Color="#F2F5F9" />
+    <SolidColorBrush x:Key="SelectedBrush" Color="#E7F0FC" />
+    <SolidColorBrush x:Key="ThumbBrush" Color="#C9D1DC" />
+    <SolidColorBrush x:Key="ThumbHoverBrush" Color="#AEB8C6" />
+    <SolidColorBrush x:Key="BannerBrush" Color="#FFF4D6" />
+    <SolidColorBrush x:Key="AllowedBrush" Color="#E2F5EA" />
+    <SolidColorBrush x:Key="BlockedBrush" Color="#FDE5E6" />
+    <SolidColorBrush x:Key="LocalOnlyBrush" Color="#E4EEFC" />
+    <SolidColorBrush x:Key="ToastBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="TipBrush" Color="#F8FFFFFF" />
+    <SolidColorBrush x:Key="ChartGridBrush" Color="#CFE3EA" />
+    <SolidColorBrush x:Key="MapLandBrush" Color="#34497E" />
+    <SolidColorBrush x:Key="MapBorderBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="GraphBgBrush" Color="#EAF8FB" />
+    <SolidColorBrush x:Key="NavSelectedBrush" Color="#E3EEFC" />
+    <SolidColorBrush x:Key="BadgeBrush" Color="#F0483E" />
+    <SolidColorBrush x:Key="UnreadBrush" Color="#FFF8DC" />
+</ResourceDictionary>

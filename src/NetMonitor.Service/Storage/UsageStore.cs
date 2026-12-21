@@ -56,6 +56,11 @@ internal sealed class UsageStore : IDisposable
             bytes_out INTEGER NOT NULL,
             flag TEXT);
         CREATE INDEX IF NOT EXISTS ix_connections_last ON connections(last_seen);
+        CREATE TABLE IF NOT EXISTS profile_modes(
+            profile TEXT NOT NULL,
+            app_key TEXT NOT NULL,
+            mode INTEGER NOT NULL,
+            PRIMARY KEY(profile, app_key)) WITHOUT ROWID;
         """;
 
     private readonly SqliteConnection _db;
@@ -176,6 +181,91 @@ internal sealed class UsageStore : IDisposable
                 });
             }
             return result;
+        }
+    }
+
+    /// <summary>Bytes per protocol and remote port for closed connections overlapping [from, to].</summary>
+    public List<(byte Protocol, int Port, long In, long Out)> ConnectionTraffic(long from, long to)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command(
+                "SELECT protocol, remote_port, SUM(bytes_in), SUM(bytes_out) FROM connections " +
+                "WHERE last_seen >= $f AND first_seen <= $t GROUP BY protocol, remote_port",
+                ("$f", from), ("$t", to));
+            using var reader = cmd.ExecuteReader();
+            var result = new List<(byte, int, long, long)>();
+            while (reader.Read())
+                result.Add(((byte)reader.GetInt32(0), reader.GetInt32(1), reader.GetInt64(2), reader.GetInt64(3)));
+            return result;
+        }
+    }
+
+    /// <summary>Bytes per remote address in [from, to].</summary>
+    public List<(string Ip, long In, long Out)> HostTotals(long from, long to)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command(
+                "SELECT h.ip, SUM(u.bytes_in), SUM(u.bytes_out) FROM usage u JOIN hosts h ON h.id = u.host_id " +
+                "WHERE u.minute >= $f AND u.minute < $to GROUP BY u.host_id",
+                ("$f", from / 60), ("$to", (to + 59) / 60));
+            using var reader = cmd.ExecuteReader();
+            var result = new List<(string, long, long)>();
+            while (reader.Read())
+                result.Add((reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2)));
+            return result;
+        }
+    }
+
+    public Dictionary<string, int> ProfileModes(string profile)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command("SELECT app_key, mode FROM profile_modes WHERE profile = $p", ("$p", profile));
+            using var reader = cmd.ExecuteReader();
+            var result = new Dictionary<string, int>();
+            while (reader.Read())
+                result[reader.GetString(0)] = reader.GetInt32(1);
+            return result;
+        }
+    }
+
+    /// <summary>Replaces the saved rules of a profile; only non-default modes are stored.</summary>
+    public void SaveProfileModes(string profile, IEnumerable<(string Key, int Mode)> modes)
+    {
+        lock (_lock)
+        {
+            using var tx = _db.BeginTransaction();
+            using (var delete = Command("DELETE FROM profile_modes WHERE profile = $p", ("$p", profile)))
+            {
+                delete.Transaction = tx;
+                delete.ExecuteNonQuery();
+            }
+            using var insert = Command("INSERT INTO profile_modes(profile, app_key, mode) VALUES($p, $k, $m)");
+            insert.Transaction = tx;
+            var pp = insert.Parameters.Add("$p", SqliteType.Text);
+            var pk = insert.Parameters.Add("$k", SqliteType.Text);
+            var pm = insert.Parameters.Add("$m", SqliteType.Integer);
+            pp.Value = profile;
+            foreach (var (key, mode) in modes)
+            {
+                if (mode == AppModes.Allow)
+                    continue;
+                pk.Value = key;
+                pm.Value = mode;
+                insert.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    public void DeleteProfile(string profile)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command("DELETE FROM profile_modes WHERE profile = $p", ("$p", profile));
+            cmd.ExecuteNonQuery();
         }
     }
 
@@ -528,8 +618,11 @@ internal sealed class UsageStore : IDisposable
     {
         lock (_lock)
         {
+            // Ids keep growing after "Clear all" so clients can track what they have already seen.
             using var cmd = Command(
-                "INSERT INTO alerts(time, kind, title, detail, app_key) VALUES($t, $kind, $title, $d, $k) RETURNING id",
+                "INSERT INTO alerts(id, time, kind, title, detail, app_key) VALUES(" +
+                "MAX(COALESCE((SELECT MAX(id) FROM alerts), 0), COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'state.alerts.lastId'), 0)) + 1, " +
+                "$t, $kind, $title, $d, $k) RETURNING id",
                 ("$t", ByteFormat.UnixNow()), ("$kind", kind), ("$title", title), ("$d", detail), ("$k", appKey));
             return (long)cmd.ExecuteScalar()!;
         }
@@ -560,7 +653,23 @@ internal sealed class UsageStore : IDisposable
         }
     }
 
-    public void ClearAlerts() => Execute("DELETE FROM alerts");
+    public void ClearAlerts()
+    {
+        lock (_lock)
+        {
+            using (var max = Command("SELECT MAX(id) FROM alerts"))
+            {
+                if (max.ExecuteScalar() is long last)
+                {
+                    using var save = Command("INSERT INTO settings(key, value) VALUES('state.alerts.lastId', $v) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        ("$v", last.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                    save.ExecuteNonQuery();
+                }
+            }
+            using var delete = Command("DELETE FROM alerts");
+            delete.ExecuteNonQuery();
+        }
+    }
 
     public ServiceSettings LoadSettings()
     {

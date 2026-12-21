@@ -34,6 +34,7 @@ public sealed class UsageRowVm : ObservableObject
             {
                 Raise(nameof(InText));
                 Raise(nameof(TotalText));
+                RaiseBars();
             }
         }
     }
@@ -47,6 +48,7 @@ public sealed class UsageRowVm : ObservableObject
             {
                 Raise(nameof(OutText));
                 Raise(nameof(TotalText));
+                RaiseBars();
             }
         }
     }
@@ -57,7 +59,10 @@ public sealed class UsageRowVm : ObservableObject
         set
         {
             if (Set(ref _fraction, value))
+            {
                 Raise(nameof(BarWidth));
+                RaiseBars();
+            }
         }
     }
 
@@ -65,6 +70,16 @@ public sealed class UsageRowVm : ObservableObject
     public string OutText => ByteFormat.Size(_out);
     public string TotalText => ByteFormat.Size(_in + _out);
     public double BarWidth => Math.Max(2, _fraction * MaxBarWidth);
+
+    /// <summary>The bar split into its incoming and outgoing parts.</summary>
+    public double InBarWidth => _in + _out == 0 ? 0 : BarWidth * _in / (_in + _out);
+    public double OutBarWidth => _in + _out == 0 ? 0 : BarWidth * _out / (_in + _out);
+
+    private void RaiseBars()
+    {
+        Raise(nameof(InBarWidth));
+        Raise(nameof(OutBarWidth));
+    }
 
     /// <summary>Updates <paramref name="target"/> in place to match <paramref name="rows"/> (already ordered), preserving item identity and selection.</summary>
     public static void Sync(ObservableCollection<UsageRowVm> target, IReadOnlyList<UsageRow> rows, Func<UsageRow, string?>? detail = null)

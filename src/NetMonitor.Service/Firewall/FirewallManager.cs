@@ -37,7 +37,7 @@ internal static partial class FirewallManager
 
     public static void SetMode(string programPath, int mode)
     {
-        if (!File.Exists(programPath))
+        if (mode != Core.AppModes.Allow && !File.Exists(programPath))
             throw new FileNotFoundException("Application not found", programPath);
 
         var rules = GetRules();
@@ -53,6 +53,9 @@ internal static partial class FirewallManager
                 break;
             case Core.AppModes.BlockInbound:
                 rules.Add(NewRule(inName, programPath, NET_FW_RULE_DIR_IN));
+                break;
+            case Core.AppModes.BlockOutbound:
+                rules.Add(NewRule(outName, programPath, NET_FW_RULE_DIR_OUT));
                 break;
             case Core.AppModes.LocalOnly:
                 rules.Add(NewRule(outName, programPath, NET_FW_RULE_DIR_OUT, InternetAddresses));
@@ -86,6 +89,22 @@ internal static partial class FirewallManager
     }
 
     public static bool HasCountryRules(string country) => Exists(GetRules(), CountryRuleName(country, "out", 1));
+
+    /// <summary>Blocks (or stops blocking) all traffic of every app in both directions. Loopback is not filtered by Windows Firewall.</summary>
+    public static void SetBlockAll(bool blocked)
+    {
+        var rules = GetRules();
+        RemoveAll(rules, BlockAllName("out"));
+        RemoveAll(rules, BlockAllName("in"));
+        if (!blocked)
+            return;
+        rules.Add(NewRule(BlockAllName("out"), null, NET_FW_RULE_DIR_OUT));
+        rules.Add(NewRule(BlockAllName("in"), null, NET_FW_RULE_DIR_IN));
+    }
+
+    public static bool HasBlockAll() => Exists(GetRules(), BlockAllName("out"));
+
+    private static string BlockAllName(string direction) => $"NetMonitor Block All ({direction})";
 
     private static void RemoveCountryRules(INetFwRules rules, string country)
     {

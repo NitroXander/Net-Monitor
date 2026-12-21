@@ -45,13 +45,13 @@ Built to stay small: a native background service plus a tray UI that frees its m
 
 | Tab | What it does |
 | --- | --- |
-| **Graph** | Live incoming/outgoing traffic chart (5 min, 3 h, 24 h, week) with smooth GlassWire-style curves. App bubbles mark when an app starts using the network. **Apps** mode shows per-app usage; **Map** mode shows which countries your apps talk to, with curved connection lines from your location (from your public IP). Scroll to zoom, drag to pan, double-click to reset. |
-| **Firewall** | Every app that has used the network, with live usage and a per-app rule: **Allowed**, **Blocked**, **Block incoming**, or **Local network only** (Windows Firewall rules). |
-| **Connections** | Every connection live (app, domain, IP, port, protocol, country, traffic), plus searchable history for the last hour, today, 7 or 30 days. Export to CSV, block the domain or the app from the selected row. |
-| **Usage** | Totals for today, 7 days and 30 days, broken down by app and by remote host (shown by domain name, for example `api.github.com`, when known). |
-| **Things** | Devices on your local network, found with an ARP sweep (catches phones that ignore ping or sleep in Wi-Fi power save), with names where available. Devices seen in the last 15 minutes stay listed. |
-| **Alerts** | History of events: new apps, apps blocked by ask-to-connect, uploads while you're away, unusual traffic, data limits, start-up entries and hosts file changes. |
-| **Settings** | Theme, window transparency, start with Windows, map location, alerts (with a test notification), ask-to-connect, block lists, country blocking, data limits, history retention, service install/uninstall. |
+| **Traffic Monitor** | Four views of the same time range. **Graph**: live incoming/outgoing traffic with smooth curves and app bubbles where an app starts using the network. **Usage**: Apps, Hosts, Traffic Type (HTTPS, DNS, QUIC…) and Countries side by side. **Map**: which countries your apps talk to, with curved lines from your location. **Connections**: every connection live, plus searchable history with CSV export. Pick 5 minutes, 3 hours, 24 hours, 7 or 30 days, or a calendar day/week/month, filter by app, and drag the timeline strip at the bottom to look back. The footer shows download/upload totals, a split gauge, and Internet (WAN) versus local network (LAN) traffic. |
+| **Firewall Protect** | Turn the firewall on or off, switch **profiles** (Home, Public Wi-Fi, Work or your own; each remembers its own rules) and pick a mode: **Click to Block**, **Ask to Connect** or **Block All**. Every app is listed under Apps, Windows and services, or Uninstalled apps, with separate **In** and **Out** connection pills (Allowed / Blocked / Local network only), the hosts it talks to and its recent traffic. |
+| **Log Analysis** | Alerts grouped by day with unread highlighting and a badge on the tab: new apps, apps blocked by ask-to-connect, uploads while you're away, unusual traffic, data limits, start-up entries, hosts file changes and encrypted DNS. Filter by type, mark all as read. |
+| **Network Scanner** | Devices on your local network (router, this computer, phones with private Wi-Fi addresses and others), found with an ARP sweep that catches phones that ignore ping. Shows the Wi-Fi name, search, and optional auto-scan every 10 minutes. |
+| **Hardware Resources** | Live CPU, memory, disk read/write, GPU load and GPU memory for the last five minutes. |
+
+The app menu (click **NetMonitor ⌄** at the top left) has the theme picker, the **Mini Viewer** (a small always-on-top traffic graph), **Snooze alerts for 1 hour**, and **Settings**: start with Windows, map location, history retention, alert types, block lists, country blocking, data plan limits and service install/uninstall.
 
 Protection and alerts:
 
@@ -68,7 +68,7 @@ Protection and alerts:
 Also:
 
 - **Connection map** — country bubbles sized by traffic, curved lines from "You" to every country (hover or click a country to highlight its line), mouse-wheel zoom up to 12× with drag to pan.
-- **Themes** — System, Dark and a frosted light-blue **Light** glass theme (Windows 11 acrylic backdrop).
+- **Themes** — a bright flat **Daylight** theme, a frosted **Light glass** theme (Windows 11 acrylic backdrop), **Dark**, or the same as Windows.
 - **Window transparency** — a slider (up to 60%) that fades the whole window so the apps behind show through.
 - **Modern window** — rounded corners and cards, and round blue / green / red window buttons that reveal their icon on hover.
 - **Custom notifications** — stacked toasts with the app's icon that slide in and fade out slowly.
@@ -93,7 +93,7 @@ flowchart LR
         Pipe["Named pipe server"]
     end
     subgraph UI["NetMonitor (WPF tray app, runs as you)"]
-        Views["Graph · Firewall · Connections · Usage · Things · Alerts · Settings"]
+        Views["Traffic Monitor · Firewall Protect · Log Analysis · Network Scanner · Hardware Resources"]
     end
     ETW --> Capture
     Ring --> Pipe
@@ -216,11 +216,11 @@ open a **Developer PowerShell for VS** and publish from there.
 
 ## Installing and uninstalling
 
-- **Install** — *Settings → Monitoring service → Install / restart service*, or run
+- **Install** — *Settings → Service → Install / restart service*, or run
   `NetMonitor.Service.exe --install` as administrator. This registers a `NetMonitor` service
   (automatic start, restarts on failure) and starts it.
 - **Start with Windows** — *Settings → General* adds the tray app to your sign-in (per user, `HKCU\...\Run`).
-- **Uninstall** — *Settings → Uninstall service*, or `NetMonitor.Service.exe --uninstall` as administrator.
+- **Uninstall** — *Settings → Service → Uninstall service*, or `NetMonitor.Service.exe --uninstall` as administrator.
   Then delete the app folder and, if you want, the data folder (below).
   Blocked apps are unblocked by removing the rules: in an administrator PowerShell,
   `Get-NetFirewallRule -DisplayName "NetMonitor Block*" | Remove-NetFirewallRule`.
@@ -254,7 +254,7 @@ Net-Monitor/
 │  │  └─ Ipc/                   Named pipe server
 │  └─ NetMonitor.App/           WPF tray UI
 │     ├─ Controls/              Custom-drawn TrafficGraph and WorldMap
-│     ├─ Views/                 Graph, Firewall, Connections, Usage, Things, Alerts, Settings
+│     ├─ Views/                 Traffic Monitor, Protect, Connections, Log Analysis, Network Scanner, Hardware
 │     ├─ Infrastructure/        Service client, live store, tray, toasts, theme manager
 │     ├─ Themes/                Dark and Light colour palettes
 │     └─ Assets/                World outlines and country label points
@@ -274,14 +274,14 @@ Net-Monitor/
 | Active block list | NetMonitor section at the end of `%WINDIR%\System32\drivers\etc\hosts` |
 | UI theme choice | `HKCU\Software\NetMonitor` |
 
-*Settings → History → Open data folder* takes you there.
+*Settings → General → Open data folder* takes you there.
 
 ## Privacy
 
 - Everything stays on your PC. There is no account, telemetry or cloud service.
 - Only connection metadata is recorded (app, remote IP, byte counts per minute), never packet contents.
 - The only download is the optional GeoIP database from `download.db-ip.com`, which you start yourself
-  from the Map tab. It refreshes monthly. Lookups happen locally.
+  from the Map view. It refreshes monthly. Lookups happen locally.
 - To place "You" on the map, the UI asks `ipwho.is` (fallback `ipapi.co`) for the location of your public IP
   every few hours or when your network changes. Turn it off under Settings > General.
 - Reverse DNS lookups for remote hosts go through your normal DNS resolver.
@@ -313,7 +313,7 @@ custom-drawn charts with frozen geometry, and the UI freeing its window and cach
 | `NETSDK1045: The current .NET SDK does not support targeting .NET 10.0` | Install the .NET 10 SDK (or newer) and check `dotnet --list-sdks`. |
 | `Platform linker not found` when publishing | Install the C++ components listed in [step 5](#5-optional-native-aot-service), or add `-p:PublishAot=false`. |
 | Build fails because files are locked | A running copy of NetMonitor or its service is holding the output folder. Close or stop it, or build with `-o <another folder>`. |
-| Things tab only shows the router | Other devices may be asleep, or the router isolates Wi-Fi clients (common on guest and mesh networks). |
+| Network Scanner only shows the router | Other devices may be asleep, or the router isolates Wi-Fi clients (common on guest and mesh networks). |
 | Block list shows "Could not update the hosts file" | Security software (or Defender's tamper protection) is guarding the hosts file. Allow NetMonitor.Service.exe in that product, or use only country and app blocking. |
 | A blocked domain still loads in a browser | The browser probably uses secure (encrypted) DNS. Turn it off in the browser's settings, or block the app's DNS resolver; NetMonitor flags these connections. |
 | An app stays blocked after uninstalling | Remove the rules: `Get-NetFirewallRule -DisplayName "NetMonitor Block*" \| Remove-NetFirewallRule` (administrator). |

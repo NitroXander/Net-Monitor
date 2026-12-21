@@ -84,7 +84,7 @@ public partial class App : Application
         if (!response.Ok || response.Alerts is not { } alerts)
             return;
 
-        if (_lastAlertId >= 0)
+        if (_lastAlertId >= 0 && !AlertState.Snoozed)
         {
             foreach (var alert in alerts.OrderBy(a => a.Id).TakeLast(4))
             {
@@ -104,12 +104,36 @@ public partial class App : Application
             _lastAlertId = Math.Max(_lastAlertId, alerts.Max(a => a.Id));
         else if (_lastAlertId < 0)
             _lastAlertId = 0;
+
+        if (AlertState.LastReadId < 0)
+        {
+            AlertState.MarkAllRead(_lastAlertId);
+            return;
+        }
+        var unread = await Service.SendAsync(new Request { Op = Ops.Alerts, Since = AlertState.LastReadId });
+        if (unread.Alerts is { } list)
+            AlertState.SetUnread(list.Count);
+    }
+
+    private MiniViewer? _mini;
+
+    public static void ShowMiniViewer()
+    {
+        var app = (App)Current;
+        if (app._mini is null)
+        {
+            app._mini = new MiniViewer();
+            app._mini.Closed += (_, _) => app._mini = null;
+            app._mini.Show();
+        }
+        app._mini.Activate();
     }
 
     public void ExitApplication()
     {
         _alertTimer.Stop();
         Toasts.CloseAll();
+        _mini?.Close();
         _tray?.Dispose();
         _tray = null;
         _window?.Close();

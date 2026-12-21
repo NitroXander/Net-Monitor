@@ -24,6 +24,8 @@ internal static class SelfTest
             results.Add(("local network only creates rules", FirewallManager.HasRules(exe)));
             FirewallManager.SetMode(exe, Core.AppModes.BlockInbound);
             results.Add(("inbound-only block creates a rule", FirewallManager.HasRules(exe)));
+            FirewallManager.SetMode(exe, Core.AppModes.BlockOutbound);
+            results.Add(("outbound-only block creates a rule", FirewallManager.HasRules(exe)));
             FirewallManager.SetBlocked(exe, false);
             results.Add(("unblocked after SetBlocked(false)", !FirewallManager.HasRules(exe)));
         }

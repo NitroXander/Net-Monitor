@@ -1,43 +1,86 @@
 <UserControl x:Class="NetMonitor.App.Views.ThingsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Grid Margin="20,16,20,18">
+    <UserControl.Resources>
+        <GridLength x:Key="IpWidth">150</GridLength>
+        <GridLength x:Key="MacWidth">170</GridLength>
+    </UserControl.Resources>
+
+    <Grid Margin="20,14,20,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <DockPanel Margin="0,0,0,14">
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="StatusText" Style="{StaticResource SubText}" VerticalAlignment="Center" Margin="0,0,12,0" MaxWidth="420" TextWrapping="Wrap" TextAlignment="Right" />
-                <Button x:Name="RefreshButton" Content="Refresh" Click="Refresh_Click" Margin="0,0,8,0" />
-                <Button x:Name="ScanButton" Content="Scan network" Click="Scan_Click" Background="{DynamicResource AccentBrush}" />
-            </StackPanel>
-            <StackPanel>
-                <TextBlock Text="Things" Style="{StaticResource Heading}" />
-                <TextBlock Text="Devices seen on your local network." Style="{StaticResource SubText}" Margin="0,4,0,0" />
+        <DockPanel Margin="0,0,0,12">
+            <Grid DockPanel.Dock="Right" Width="240" VerticalAlignment="Center">
+                <TextBox x:Name="SearchBox" TextChanged="SearchBox_TextChanged" />
+                <TextBlock x:Name="SearchHint" Text="Search" Style="{StaticResource SubText}" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource Icon}" Text="&#xE701;" FontSize="18" Foreground="{DynamicResource AccentBrush}" Margin="0,0,8,0" />
+                <TextBlock x:Name="NetworkName" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="260" TextTrimming="CharacterEllipsis" />
+                <Button x:Name="ScanButton" Style="{StaticResource PillButton}" Margin="18,0,0,0" Click="Scan_Click">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="12" Margin="0,0,6,0" />
+                        <TextBlock Text="Scan" />
+                    </StackPanel>
+                </Button>
+                <TextBlock x:Name="ScannedText" Style="{StaticResource SubText}" VerticalAlignment="Center" Margin="12,0,0,0" />
             </StackPanel>
         </DockPanel>
 
-        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0,8,0,8">
-            <ListBox x:Name="DevicesList">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="40" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="160" />
-                                <ColumnDefinition Width="170" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Style="{StaticResource Icon}" Text="&#xE977;" FontSize="18" Foreground="{DynamicResource AccentBrush}" />
-                            <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="2" Text="{Binding Ip}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="3" Text="{Binding Mac}" Style="{StaticResource SubText}" VerticalAlignment="Center" FontFamily="Consolas" />
-                        </Grid>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0,6,0,6">
+            <DockPanel>
+                <Grid DockPanel.Dock="Top" Margin="14,4,24,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="44" />
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="3*" />
+                        <ColumnDefinition Width="{StaticResource IpWidth}" />
+                        <ColumnDefinition Width="{StaticResource MacWidth}" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="1" Text="Name" Style="{StaticResource ColumnHeader}" />
+                    <TextBlock Grid.Column="2" Text="Description" Style="{StaticResource ColumnHeader}" />
+                    <TextBlock Grid.Column="3" Text="IP address" Style="{StaticResource ColumnHeader}" />
+                    <TextBlock Grid.Column="4" Text="MAC address" Style="{StaticResource ColumnHeader}" />
+                </Grid>
+                <Grid>
+                    <TextBlock x:Name="EmptyText" Style="{StaticResource SubText}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               TextWrapping="Wrap" TextAlignment="Center" MaxWidth="520" />
+                    <ListBox x:Name="DevicesList">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="34">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="44" />
+                                        <ColumnDefinition Width="2*" />
+                                        <ColumnDefinition Width="3*" />
+                                        <ColumnDefinition Width="{StaticResource IpWidth}" />
+                                        <ColumnDefinition Width="{StaticResource MacWidth}" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Width="30" Height="30" HorizontalAlignment="Left">
+                                        <Ellipse Fill="{DynamicResource NavSelectedBrush}" />
+                                        <TextBlock Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="15" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Description}" Style="{StaticResource SubText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding Description}" Margin="0,0,12,0" />
+                                    <TextBlock Grid.Column="3" Text="{Binding Ip}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="4" Text="{Binding Mac}" Style="{StaticResource SubText}" VerticalAlignment="Center" FontFamily="Consolas" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </DockPanel>
         </Border>
+
+        <DockPanel Grid.Row="2" Margin="2,12,2,0">
+            <ToggleButton x:Name="AutoScanSwitch" DockPanel.Dock="Right" Style="{StaticResource Switch}" Content="Auto-scan" Click="AutoScan_Click"
+                          ToolTip="Scan the network every 10 minutes while NetMonitor is open" />
+            <TextBlock x:Name="CountText" Style="{StaticResource SubText}" VerticalAlignment="Center" />
+        </DockPanel>
     </Grid>
 </UserControl>

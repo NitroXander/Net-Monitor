@@ -1,45 +1,92 @@
 <UserControl x:Class="NetMonitor.App.Views.AlertsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Grid Margin="20,16,20,18">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:NetMonitor.App.Views">
+    <UserControl.Resources>
+        <DataTemplate DataType="{x:Type v:AlertDayVm}">
+            <TextBlock Text="{Binding Title}" FontSize="15" Foreground="{DynamicResource SubTextBrush}" Margin="6,14,0,6" />
+        </DataTemplate>
+
+        <DataTemplate DataType="{x:Type v:AlertCardVm}">
+            <Border x:Name="Card" CornerRadius="10" Padding="14,12" Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="56" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="40" Height="40" HorizontalAlignment="Left" VerticalAlignment="Top">
+                        <Ellipse Fill="{Binding Color}" />
+                        <TextBlock Text="{Binding Glyph}" Style="{StaticResource Icon}" FontSize="18" Foreground="White" HorizontalAlignment="Center" />
+                        <Ellipse x:Name="Dot" Width="10" Height="10" Fill="{DynamicResource BadgeBrush}" Stroke="{DynamicResource PanelBrush}" StrokeThickness="2"
+                                 HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-2,0" Visibility="Collapsed" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Image Width="18" Height="18" Margin="0,0,7,0" Source="{Binding Path, Converter={StaticResource IconConverter}}"
+                                   Visibility="{Binding IconVisibility}" />
+                            <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Detail}" Style="{StaticResource SubText}" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis"
+                                   Margin="0,4,0,0" ToolTip="{Binding Detail}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="16,0,0,0" VerticalAlignment="Top" HorizontalAlignment="Right">
+                        <TextBlock Text="{Binding KindLabel}" Style="{StaticResource SubText}" HorizontalAlignment="Right" />
+                        <TextBlock Text="{Binding When}" Style="{StaticResource SubText}" HorizontalAlignment="Right" Margin="0,3,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Unread}" Value="True">
+                    <Setter TargetName="Card" Property="Background" Value="{DynamicResource UnreadBrush}" />
+                    <Setter TargetName="Dot" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <Style x:Key="PlainItem" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <ContentPresenter Margin="0,0,0,8" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="20,14,20,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <DockPanel Margin="0,0,0,14">
-            <Button DockPanel.Dock="Right" Content="Clear all" Click="Clear_Click" VerticalAlignment="Center" />
-            <StackPanel>
-                <TextBlock Text="Alerts" Style="{StaticResource Heading}" />
-                <TextBlock x:Name="SummaryText" Style="{StaticResource SubText}" Margin="0,4,0,0" />
+        <DockPanel Margin="0,0,0,6">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="MarkReadButton" Style="{StaticResource LinkButton}" Content="Mark all as read" Click="MarkRead_Click" Margin="0,0,20,0" />
+                <Button Style="{StaticResource LinkButton}" Foreground="{DynamicResource SubTextBrush}" Content="Clear all" Click="Clear_Click" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <ComboBox x:Name="KindFilter" Width="190" SelectionChanged="KindFilter_SelectionChanged">
+                    <ComboBoxItem Content="All Alerts" Tag="" IsSelected="True" />
+                    <ComboBoxItem Content="First network access" Tag="newApp" />
+                    <ComboBoxItem Content="Ask to connect" Tag="askToConnect" />
+                    <ComboBoxItem Content="Unusual traffic" Tag="unusual" />
+                    <ComboBoxItem Content="Upload while away" Tag="idleUpload" />
+                    <ComboBoxItem Content="Data plan" Tag="dataLimit" />
+                    <ComboBoxItem Content="System changes" Tag="system" />
+                    <ComboBoxItem Content="Encrypted DNS" Tag="dnsBypass" />
+                </ComboBox>
+                <TextBlock x:Name="SummaryText" Style="{StaticResource SubText}" Margin="14,0,0,0" VerticalAlignment="Center" />
             </StackPanel>
         </DockPanel>
 
-        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0,8,0,8">
-            <Grid>
-                <TextBlock x:Name="EmptyText" Text="No alerts yet. You'll be notified when an app uses the network for the first time."
-                           Style="{StaticResource SubText}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <ListBox x:Name="AlertsList">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="36" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Style="{StaticResource Icon}" Text="&#xEA8F;" Foreground="{DynamicResource InBrush}" FontSize="16" />
-                                <Image Width="20" Height="20" HorizontalAlignment="Left" Source="{Binding Path, Converter={StaticResource IconConverter}}" />
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource SubText}" FontSize="11" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <TextBlock Grid.Column="2" Text="{Binding When}" Style="{StaticResource SubText}" VerticalAlignment="Center" Margin="12,0,0,0" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </Grid>
-        </Border>
+        <Grid Grid.Row="1">
+            <TextBlock x:Name="EmptyText" Text="No alerts yet. You'll be notified when an app uses the network for the first time."
+                       Style="{StaticResource SubText}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <ListBox x:Name="AlertsList" ItemContainerStyle="{StaticResource PlainItem}" />
+        </Grid>
     </Grid>
 </UserControl>

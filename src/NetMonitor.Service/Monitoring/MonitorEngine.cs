@@ -59,6 +59,8 @@ internal sealed class MonitorEngine : IDisposable
 
     public TrafficAggregator Aggregator { get; } = new();
     public ServiceSettings Settings { get; set; }
+    /// <summary>Ask to connect only blocks new apps while NetMonitor's firewall is switched on.</summary>
+    public Func<bool> FirewallEnabled { get; set; } = () => true;
     public long StartedAt { get; } = ByteFormat.UnixNow();
     public string? CaptureError { get; private set; }
 
@@ -115,6 +117,10 @@ internal sealed class MonitorEngine : IDisposable
         }
         return result;
     }
+
+    /// <summary>Bytes per protocol and remote port of connections still open and active within [from, to].</summary>
+    public List<(byte Protocol, int Port, long In, long Out)> OpenConnectionTraffic(long from, long to) =>
+        [.. _connections.Snapshot().Where(c => c.Last >= from && c.First <= to).Select(c => (c.Protocol, (int)c.RemotePort, c.In, c.Out))];
 
     public void Start(bool capture = true)
     {
@@ -403,7 +409,7 @@ internal sealed class MonitorEngine : IDisposable
 
         if (app.Path is null || now < _learningUntil)
             return id;
-        if (Settings.AskToConnect && !IsSystemPath(app.Path))
+        if (Settings.AskToConnect && FirewallEnabled() && !IsSystemPath(app.Path))
         {
             var path = app.Path;
             _store.SetBlocked(app.Key, true);

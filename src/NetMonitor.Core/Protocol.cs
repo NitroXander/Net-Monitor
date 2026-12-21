@@ -29,6 +29,10 @@ public static class Ops
     public const string ConnectionHistory = "connectionHistory";
     public const string SetAppMode = "setAppMode";
     public const string Protection = "protection";
+    public const string TrafficTypes = "trafficTypes";
+    public const string Totals = "totals";
+    public const string Firewall = "firewall";
+    public const string SetFirewall = "setFirewall";
 }
 
 /// <summary>Firewall treatment of one app (<see cref="AppInfo.Mode"/>).</summary>
@@ -38,6 +42,41 @@ public static class AppModes
     public const int Block = 1;
     public const int BlockInbound = 2;
     public const int LocalOnly = 3;
+    public const int BlockOutbound = 4;
+    public const int Max = BlockOutbound;
+}
+
+/// <summary>Firewall switch, mode and profiles shown at the top of the Protect tab.</summary>
+public sealed class FirewallState
+{
+    /// <summary>When off, NetMonitor's app rules and Block All are lifted (the chosen modes are kept).</summary>
+    public bool Enabled { get; set; } = true;
+    public bool BlockAll { get; set; }
+    public bool AskToConnect { get; set; }
+    public List<string> Profiles { get; set; } = [];
+    public string ActiveProfile { get; set; } = "";
+    public bool Busy { get; set; }
+}
+
+/// <summary>One change to <see cref="FirewallState"/>; unset members stay as they are.</summary>
+public sealed class FirewallChange
+{
+    public bool? Enabled { get; set; }
+    public bool? BlockAll { get; set; }
+    public bool? AskToConnect { get; set; }
+    public string? SwitchProfile { get; set; }
+    /// <summary>Creates a profile that starts with the current rules, and switches to it.</summary>
+    public string? CreateProfile { get; set; }
+    public string? DeleteProfile { get; set; }
+}
+
+/// <summary>Bytes over a time range, with the part exchanged with the local network.</summary>
+public sealed class TrafficTotals
+{
+    public long In { get; set; }
+    public long Out { get; set; }
+    public long LanIn { get; set; }
+    public long LanOut { get; set; }
 }
 
 public sealed class Request
@@ -54,6 +93,7 @@ public sealed class Request
     /// <summary>Search text for <see cref="Ops.ConnectionHistory"/>.</summary>
     public string? Text { get; set; }
     public ServiceSettings? Settings { get; set; }
+    public FirewallChange? Firewall { get; set; }
     /// <summary>Sent with every request: seconds since the user last touched mouse or keyboard (-1 = unknown).</summary>
     public int IdleSeconds { get; set; } = -1;
 }
@@ -75,6 +115,8 @@ public sealed class Response
     public DataUsageInfo? DataUsage { get; set; }
     public List<ConnectionInfo>? Connections { get; set; }
     public ProtectionStatus? Protection { get; set; }
+    public FirewallState? Firewall { get; set; }
+    public TrafficTotals? Totals { get; set; }
 
     public static Response Fail(string error) => new() { Ok = false, Error = error };
 }

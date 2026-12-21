@@ -19,7 +19,6 @@ public sealed record GraphMarker(double Time, string Name, string? Path);
 /// </summary>
 public sealed class TrafficGraph : FrameworkElement
 {
-    private const double PadLeft = 70, PadRight = 14, PadTop = 18, PadBottom = 28;
     private const double MinPointSpacing = 10;
     private const double MarkerRadius = 12, MarkerSpacing = 28;
     private static readonly double[] NiceSteps = [1, 2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 64, 80, 100, 128, 200, 256, 400, 500, 512, 800, 1000, 1024];
@@ -37,6 +36,14 @@ public sealed class TrafficGraph : FrameworkElement
         Loaded += (_, _) => ThemeManager.Changed += InvalidateVisual;
         Unloaded += (_, _) => ThemeManager.Changed -= InvalidateVisual;
     }
+
+    /// <summary>Curves only, without axes or app markers (mini viewer).</summary>
+    public bool Compact { get; set; }
+
+    private double PadLeft => Compact ? 0 : 70;
+    private double PadRight => Compact ? 0 : 14;
+    private double PadTop => Compact ? 4 : 18;
+    private double PadBottom => Compact ? 0 : 28;
 
     public void SetData(GraphPoint[] points, double start, double end)
     {
@@ -79,25 +86,29 @@ public sealed class TrafficGraph : FrameworkElement
         foreach (var p in points)
             peak = Math.Max(peak, Math.Max(p.In, p.Out));
         var max = NiceCeiling(Math.Max(peak * 1.15, 1024));
+        dc.DrawRectangle(palette.GraphBg, null, new Rect(plot.Left, Compact ? 0 : plot.Top, plot.Width, Compact ? size.Height : plot.Height));
 
-        for (var i = 0; i <= 4; i++)
+        if (!Compact)
         {
-            var y = Math.Round(plot.Bottom - plot.Height * i / 4) + 0.5;
-            if (i > 0)
-                dc.DrawLine(palette.Grid, new Point(plot.Left, y), new Point(plot.Right, y));
-            var label = Text(ByteFormat.Rate(max * i / 4), 11, palette.SubText, dpi);
-            dc.DrawText(label, new Point(plot.Left - 10 - label.Width, y - label.Height / 2));
-        }
+            for (var i = 0; i <= 4; i++)
+            {
+                var y = Math.Round(plot.Bottom - plot.Height * i / 4) + 0.5;
+                if (i > 0)
+                    dc.DrawLine(palette.Grid, new Point(plot.Left, y), new Point(plot.Right, y));
+                var label = Text(ByteFormat.Rate(max * i / 4), 11, palette.SubText, dpi);
+                dc.DrawText(label, new Point(plot.Left - 10 - label.Width, y - label.Height / 2));
+            }
 
-        var span = _end - _start;
-        var timeFormat = span <= 900 ? "HH:mm:ss" : span <= 86400 ? "HH:mm" : "ddd HH:mm";
-        for (var i = 0; i <= 5; i++)
-        {
-            var t = _start + span * i / 5;
-            var label = Text(DateTimeOffset.FromUnixTimeSeconds((long)t).ToLocalTime().ToString(timeFormat, CultureInfo.CurrentCulture), 11, palette.SubText, dpi);
-            var x = plot.Left + plot.Width * i / 5;
-            var lx = Math.Clamp(x - label.Width / 2, plot.Left - 20, plot.Right - label.Width);
-            dc.DrawText(label, new Point(lx, plot.Bottom + 8));
+            var span = _end - _start;
+            var timeFormat = span <= 900 ? "HH:mm:ss" : span <= 86400 ? "HH:mm" : "ddd HH:mm";
+            for (var i = 0; i <= 5; i++)
+            {
+                var t = _start + span * i / 5;
+                var label = Text(DateTimeOffset.FromUnixTimeSeconds((long)t).ToLocalTime().ToString(timeFormat, CultureInfo.CurrentCulture), 11, palette.SubText, dpi);
+                var x = plot.Left + plot.Width * i / 5;
+                var lx = Math.Clamp(x - label.Width / 2, plot.Left - 20, plot.Right - label.Width);
+                dc.DrawText(label, new Point(lx, plot.Bottom + 8));
+            }
         }
 
         if (points.Length > 1)
@@ -106,7 +117,10 @@ public sealed class TrafficGraph : FrameworkElement
             DrawSeries(dc, plot, max, points, incoming: false, palette);
         }
 
-        DrawMarkers(dc, plot, max, points, dpi, palette);
+        if (!Compact)
+            DrawMarkers(dc, plot, max, points, dpi, palette);
+        else
+            _placedMarkers.Clear();
 
         if (_mouse is { } mouse && plot.Contains(mouse) && points.Length > 0)
         {

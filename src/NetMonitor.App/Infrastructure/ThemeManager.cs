@@ -8,9 +8,12 @@ using Microsoft.Win32;
 
 namespace NetMonitor.App.Infrastructure;
 
-public enum AppTheme { System, Dark, Light }
+public enum AppTheme { System, Dark, Light, Daylight }
 
-/// <summary>Swaps the colour palette at runtime and applies matching window effects (rounded corners, acrylic for Light, whole-window transparency).</summary>
+/// <summary>
+/// Swaps the colour palette at runtime and applies matching window effects (rounded corners, acrylic for the Light glass
+/// theme, whole-window transparency). Daylight is the opaque white theme.
+/// </summary>
 public static class ThemeManager
 {
     private const string RegistryPath = @"Software\NetMonitor";
@@ -150,7 +153,7 @@ public static class ThemeManager
 
         WindowChrome.SetWindowChrome(window, new WindowChrome
         {
-            CaptionHeight = 56,
+            CaptionHeight = WindowChrome.GetWindowChrome(window)?.CaptionHeight ?? 56,
             ResizeBorderThickness = new Thickness(6),
             GlassFrameThickness = new Thickness(-1),
             CornerRadius = new CornerRadius(0),
@@ -194,6 +197,14 @@ public static class ThemeManager
 
     private const int GwlStyle = -16;
     private const long WsSysMenu = 0x00080000;
+    /// <summary>Dark or light standard title bar for dialogs that keep the normal Windows frame.</summary>
+    public static void ApplyTitleBar(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle != IntPtr.Zero)
+            SetAttribute(handle, DwmwaUseImmersiveDarkMode, Effective == AppTheme.Dark ? 1 : 0);
+    }
+
     private static void SetAttribute(IntPtr handle, int attribute, int value) =>
         _ = DwmSetWindowAttribute(handle, attribute, ref value, sizeof(int));
 
@@ -248,6 +259,7 @@ public sealed class ChartPalette
     public Brush Accent { get; }
     public Brush MapLand { get; }
     public Brush MapBorder { get; }
+    public Brush GraphBg { get; }
     public Pen Grid { get; }
     public Pen Cursor { get; }
 
@@ -264,6 +276,7 @@ public sealed class ChartPalette
         Accent = Resource("AccentBrush");
         MapLand = Resource("MapLandBrush");
         MapBorder = Resource("MapBorderBrush");
+        GraphBg = Application.Current?.TryFindResource("GraphBgBrush") as Brush ?? Brushes.Transparent;
         Grid = Frozen(new Pen(Resource("ChartGridBrush"), 1) { DashStyle = new DashStyle([4, 4], 0) });
         var sub = ColorOf("SubTextBrush", Colors.Gray);
         Cursor = Frozen(new Pen(Frozen(new SolidColorBrush(Color.FromArgb(0xA0, sub.R, sub.G, sub.B))), 1));

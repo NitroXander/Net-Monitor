@@ -25,4 +25,9 @@
     <SolidColorBrush x:Key="ChartGridBrush" Color="#2A3047" />
     <SolidColorBrush x:Key="MapLandBrush" Color="#2A3047" />
     <SolidColorBrush x:Key="MapBorderBrush" Color="#1E2232" />
+    <SolidColorBrush x:Key="LocalOnlyBrush" Color="#1E2F4A" />
+    <SolidColorBrush x:Key="GraphBgBrush" Color="#1A1E2C" />
+    <SolidColorBrush x:Key="NavSelectedBrush" Color="#2B3556" />
+    <SolidColorBrush x:Key="BadgeBrush" Color="#F0483E" />
+    <SolidColorBrush x:Key="UnreadBrush" Color="#2C2A22" />
 </ResourceDictionary>

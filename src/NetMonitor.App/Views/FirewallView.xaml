@@ -1,75 +1,128 @@
 <UserControl x:Class="NetMonitor.App.Views.FirewallView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Grid Margin="20,16,20,18">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:NetMonitor.App.Views">
+    <UserControl.Resources>
+        <!-- Column layout shared by the header and the rows -->
+        <GridLength x:Key="InWidth">130</GridLength>
+        <GridLength x:Key="OutWidth">130</GridLength>
+        <GridLength x:Key="RateWidth">84</GridLength>
+        <GridLength x:Key="BarWidth">120</GridLength>
+
+        <DataTemplate DataType="{x:Type v:FirewallGroupVm}">
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,2" Background="Transparent" Cursor="Hand">
+                <TextBlock Text="{Binding Chevron}" Style="{StaticResource Icon}" FontSize="10" Width="22" Foreground="{DynamicResource SubTextBrush}" />
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding CountText}" Style="{StaticResource SubText}" Margin="8,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate DataType="{x:Type v:FirewallRowVm}">
+            <Grid Margin="22,0,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="30" />
+                    <ColumnDefinition Width="1.3*" />
+                    <ColumnDefinition Width="{StaticResource InWidth}" />
+                    <ColumnDefinition Width="{StaticResource OutWidth}" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="{StaticResource RateWidth}" />
+                    <ColumnDefinition Width="{StaticResource RateWidth}" />
+                    <ColumnDefinition Width="{StaticResource BarWidth}" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Style="{StaticResource Icon}" Text="&#xECAA;" Foreground="{DynamicResource SubTextBrush}" />
+                <Image Width="20" Height="20" HorizontalAlignment="Left" Source="{Binding Path, Converter={StaticResource IconConverter}}" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Path}" Style="{StaticResource SubText}" FontSize="11" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" />
+                </StackPanel>
+                <Button Grid.Column="2" Style="{StaticResource StatePill}" Tag="{Binding InState}" IsEnabled="{Binding CanChange}"
+                        HorizontalAlignment="Left" VerticalAlignment="Center" Click="InPill_Click" ToolTip="Incoming connections" />
+                <Button Grid.Column="3" Style="{StaticResource StatePill}" Tag="{Binding OutState}" IsEnabled="{Binding CanChange}"
+                        HorizontalAlignment="Left" VerticalAlignment="Center" Click="OutPill_Click" ToolTip="Outgoing connections" />
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                    <Border Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="3"
+                            Width="24" Height="16" Margin="0,0,6,0" Visibility="{Binding CountryVisibility}">
+                        <TextBlock Text="{Binding Country}" FontSize="9" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="{Binding Host}" TextTrimming="CharacterEllipsis" MaxWidth="220" VerticalAlignment="Center" ToolTip="{Binding HostsTip}" />
+                    <TextBlock Text="{Binding MoreHosts}" Style="{StaticResource SubText}" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="{Binding HostsTip}" />
+                </StackPanel>
+                <TextBlock Grid.Column="5" Text="{Binding InText}" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="{Binding InRateText}" />
+                <TextBlock Grid.Column="6" Text="{Binding OutText}" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="{Binding OutRateText}" />
+                <StackPanel Grid.Column="7" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <Border Height="4" CornerRadius="2" Background="{DynamicResource InBrush}" Width="{Binding InBarWidth}" />
+                    <Border Height="4" CornerRadius="2" Background="{DynamicResource OutBrush}" Width="{Binding OutBarWidth}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="20,14,20,16">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <DockPanel Margin="0,0,0,14">
-            <Grid DockPanel.Dock="Right" Width="260" VerticalAlignment="Center">
+        <!-- Firewall switch, profile, mode, search -->
+        <DockPanel Margin="0,0,0,12">
+            <Grid DockPanel.Dock="Right" Width="240" VerticalAlignment="Center">
                 <TextBox x:Name="SearchBox" TextChanged="SearchBox_TextChanged" />
-                <TextBlock Text="Search apps" Style="{StaticResource SubText}" Margin="10,0,0,0" VerticalAlignment="Center"
+                <TextBlock Text="Search" Style="{StaticResource SubText}" Margin="10,0,0,0" VerticalAlignment="Center"
                            IsHitTestVisible="False" x:Name="SearchHint" />
             </Grid>
-            <StackPanel>
-                <TextBlock Text="Firewall" Style="{StaticResource Heading}" />
-                <TextBlock Style="{StaticResource SubText}" Margin="0,4,0,0"
-                           Text="Choose what each app may do: allow, block, block incoming connections, or local network only. Rules are enforced by Windows Firewall." />
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ToggleButton x:Name="FirewallSwitch" Style="{StaticResource Switch}" Content="Firewall" Click="FirewallSwitch_Click" IsChecked="True"
+                              ToolTip="Turn NetMonitor's firewall rules on or off" />
+                <TextBlock Text="Firewall Profile:" Style="{StaticResource SubText}" FontSize="13" VerticalAlignment="Center" Margin="28,0,8,0" />
+                <Button x:Name="ProfileButton" Style="{StaticResource PillButton}" Click="Profile_Click" MinWidth="130">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="ProfileText" Text="Home" />
+                        <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="10" Margin="10,1,0,0" Foreground="{DynamicResource SubTextBrush}" />
+                    </StackPanel>
+                </Button>
+                <TextBlock Text="Firewall Mode:" Style="{StaticResource SubText}" FontSize="13" VerticalAlignment="Center" Margin="22,0,8,0" />
+                <Button x:Name="ModeButton" Style="{StaticResource PillButton}" Click="Mode_Click" MinWidth="140">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="ModeText" Text="Click to Block" />
+                        <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="10" Margin="10,1,0,0" Foreground="{DynamicResource SubTextBrush}" />
+                    </StackPanel>
+                </Button>
             </StackPanel>
         </DockPanel>
 
-        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0,8,0,8">
+        <Border x:Name="StateBanner" Grid.Row="1" Background="{DynamicResource BannerBrush}" CornerRadius="8" Padding="14,8" Margin="0,0,0,10"
+                Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE7BA;" Style="{StaticResource Icon}" Foreground="{DynamicResource DangerBrush}" Margin="0,0,10,0" />
+                <TextBlock x:Name="StateText" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0,8,0,8">
             <DockPanel>
-                <Grid DockPanel.Dock="Top" Margin="13,4,22,8">
+                <Grid DockPanel.Dock="Top" Margin="16,4,24,8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="32" />
+                        <ColumnDefinition Width="52" />
+                        <ColumnDefinition Width="1.3*" />
+                        <ColumnDefinition Width="{StaticResource InWidth}" />
+                        <ColumnDefinition Width="{StaticResource OutWidth}" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="110" />
-                        <ColumnDefinition Width="110" />
-                        <ColumnDefinition Width="110" />
-                        <ColumnDefinition Width="190" />
+                        <ColumnDefinition Width="{StaticResource RateWidth}" />
+                        <ColumnDefinition Width="{StaticResource RateWidth}" />
+                        <ColumnDefinition Width="{StaticResource BarWidth}" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="1" Text="Application" Style="{StaticResource SubText}" />
-                    <TextBlock Grid.Column="2" Text="Download" Style="{StaticResource SubText}" HorizontalAlignment="Right" />
-                    <TextBlock Grid.Column="3" Text="Upload" Style="{StaticResource SubText}" HorizontalAlignment="Right" />
-                    <TextBlock Grid.Column="4" Text="Last 5 min" Style="{StaticResource SubText}" HorizontalAlignment="Right" />
-                    <TextBlock Grid.Column="5" Text="Access" Style="{StaticResource SubText}" HorizontalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="Apps" Style="{StaticResource ColumnHeader}" />
+                    <TextBlock Grid.Column="2" Text="In Connections" Style="{StaticResource ColumnHeader}" />
+                    <TextBlock Grid.Column="3" Text="Out Connections" Style="{StaticResource ColumnHeader}" />
+                    <TextBlock Grid.Column="4" Text="Hosts" Style="{StaticResource ColumnHeader}" />
+                    <TextBlock Grid.Column="5" Text="&#x2193;" Foreground="{DynamicResource InBrush}" FontWeight="Bold" HorizontalAlignment="Right"
+                               ToolTip="Downloaded in the last 5 minutes" />
+                    <TextBlock Grid.Column="6" Text="&#x2191;" Foreground="{DynamicResource OutBrush}" FontWeight="Bold" HorizontalAlignment="Right"
+                               ToolTip="Uploaded in the last 5 minutes" />
+                    <TextBlock Grid.Column="7" Text="Traffic" Style="{StaticResource ColumnHeader}" Margin="16,0,0,0" />
                 </Grid>
-                <ListBox x:Name="AppsList">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="32" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="110" />
-                                    <ColumnDefinition Width="110" />
-                                    <ColumnDefinition Width="110" />
-                                    <ColumnDefinition Width="190" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Style="{StaticResource Icon}" Text="&#xECAA;" Foreground="{DynamicResource SubTextBrush}" />
-                                <Image Width="20" Height="20" HorizontalAlignment="Left" Source="{Binding Path, Converter={StaticResource IconConverter}}" />
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Path}" Style="{StaticResource SubText}" FontSize="11" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <TextBlock Grid.Column="2" Text="{Binding InRateText}" Foreground="{DynamicResource InBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="3" Text="{Binding OutRateText}" Foreground="{DynamicResource OutBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="4" Text="{Binding RecentText}" Style="{StaticResource SubText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                <ComboBox Grid.Column="5" Width="170" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                          SelectedIndex="{Binding Mode, Mode=OneWay}" IsEnabled="{Binding CanBlock}"
-                                          SelectionChanged="Mode_SelectionChanged">
-                                    <ComboBoxItem Content="Allowed" />
-                                    <ComboBoxItem Content="Blocked" />
-                                    <ComboBoxItem Content="Block incoming" />
-                                    <ComboBoxItem Content="Local network only" />
-                                </ComboBox>
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+                <ListBox x:Name="AppsList" PreviewMouseLeftButtonUp="AppsList_PreviewMouseLeftButtonUp" />
             </DockPanel>
         </Border>
     </Grid>

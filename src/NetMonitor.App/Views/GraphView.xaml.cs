@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Navigation;
 using System.Windows.Threading;
 using NetMonitor.App.Controls;
@@ -10,83 +12,280 @@ using NetMonitor.Core;
 
 namespace NetMonitor.App.Views;
 
+/// <summary>
+/// Traffic Monitor: graph, usage columns, map and connections for one time window, with a Filter (apps) panel,
+/// a time range menu, download/upload totals with WAN/LAN split, and a timeline to look back in time.
+/// </summary>
 public partial class GraphView : UserControl, IPage
 {
-    private enum Scale { Live, Hours3, Day, Week }
-    private enum Mode { Traffic, Apps, Map }
+    private enum Mode { Graph, Usage, Map, Connections }
+    private enum RangeKind { Minutes5, Hours3, Hours24, Days7, Days30, Today, ThisWeek, ThisMonth }
+
+    private static readonly (RangeKind Kind, string Label)[] RangeLabels =
+    [
+        (RangeKind.Minutes5, "5 Minutes"), (RangeKind.Hours3, "3 Hours"), (RangeKind.Hours24, "24 Hours"),
+        (RangeKind.Days7, "Last 7 Days"), (RangeKind.Days30, "Last 30 Days"),
+        (RangeKind.Today, "Day"), (RangeKind.ThisWeek, "Week"), (RangeKind.ThisMonth, "Month"),
+    ];
 
     /// <summary>An app counts as "starting" when it had no traffic for this many seconds before.</summary>
     private const int LiveQuietSeconds = 30;
+    /// <summary>The timeline shows this many windows of the selected length.</summary>
+    private const int TimelineWindows = 12;
+    private const string HostGlyph = "\uE774";
+    private const string TypeGlyph = "\uE968";
 
-    private readonly ObservableCollection<UsageRowVm> _apps = new();
+    private readonly ObservableCollection<UsageRowVm> _filterApps = new();
+    private readonly ObservableCollection<UsageRowVm> _usageApps = new();
+    private readonly ObservableCollection<UsageRowVm> _usageHosts = new();
+    private readonly ObservableCollection<UsageRowVm> _usageTypes = new();
+    private readonly ObservableCollection<UsageRowVm> _usageCountries = new();
     private readonly ObservableCollection<UsageRowVm> _countries = new();
     private readonly ObservableCollection<UsageRowVm> _countryApps = new();
     private readonly DispatcherTimer _historyTimer = new() { Interval = TimeSpan.FromSeconds(30) };
-    private Scale _scale = Scale.Live;
-    private Mode _mode = Mode.Traffic;
+    private List<UsageRow> _filterRows = [];
+    private RangeKind _range = RangeKind.Minutes5;
+    /// <summary>How far the window is moved back on the timeline: seconds for rolling ranges, whole periods for Day/Week/Month.</summary>
+    private long _back;
+    private Mode _mode = Mode.Graph;
     private string? _filterKey;
+    private string? _usageAppKey;
     private string? _selectedCountry;
     private List<MapRow> _mapRows = [];
     private bool _geoDownloading;
     private bool _syncing;
+    private bool _active;
     private int _tick;
+    private int _version;
 
     public GraphView()
     {
         InitializeComponent();
-        AppsList.ItemsSource = _apps;
+        AppsList.ItemsSource = _filterApps;
+        UsageApps.ItemsSource = _usageApps;
+        UsageHosts.ItemsSource = _usageHosts;
+        UsageTypes.ItemsSource = _usageTypes;
+        UsageCountries.ItemsSource = _usageCountries;
         CountriesList.ItemsSource = _countries;
         CountryAppsList.ItemsSource = _countryApps;
         Map.CountryClicked += SelectCountry;
-        _historyTimer.Tick += async (_, _) => await RefreshHistoryAsync();
+        Timeline.WindowMoved += Timeline_WindowMoved;
+        Timeline.WindowReleased += () => _ = RefreshAsync();
+        _historyTimer.Tick += async (_, _) =>
+        {
+            if (_back == 0 && !IsLive)
+                await RefreshAsync();
+            await RefreshTimelineAsync();
+        };
     }
 
     public void Activate()
     {
+        _active = true;
         App.Live.Updated += OnLiveUpdated;
         _historyTimer.Start();
+        if (_mode == Mode.Connections)
+            Connections.Activate();
         _ = RefreshAsync();
+        _ = RefreshTimelineAsync();
     }
 
     public void Deactivate()
     {
+        _active = false;
         App.Live.Updated -= OnLiveUpdated;
         _historyTimer.Stop();
+        Connections.Deactivate();
     }
+
+    // ---- Time window ----
+
+    private bool IsCalendar => _range >= RangeKind.Today;
+
+    private bool IsLive => _range == RangeKind.Minutes5 && _back == 0;
+
+    private long Span => _range switch
+    {
+        RangeKind.Minutes5 => LiveStore.Capacity,
+        RangeKind.Hours3 => 3 * 3600L,
+        RangeKind.Hours24 => 86400L,
+        RangeKind.Days7 => 7 * 86400L,
+        RangeKind.Days30 => 30 * 86400L,
+        _ => 0,
+    };
+
+    private static long Unix(DateTime local) => new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local)).ToUnixTimeSeconds();
+
+    private DateTime PeriodStart(int offset)
+    {
+        var today = DateTime.Today;
+        return _range switch
+        {
+            RangeKind.ThisWeek => today.AddDays(-(((int)today.DayOfWeek - (int)CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek + 7) % 7)).AddDays(7 * offset),
+            RangeKind.ThisMonth => new DateTime(today.Year, today.Month, 1).AddMonths(offset),
+            _ => today.AddDays(offset),
+        };
+    }
+
+    private (long From, long To) Window()
+    {
+        var now = ByteFormat.UnixNow();
+        if (!IsCalendar)
+            return (now - _back - Span, now - _back);
+        return (Unix(PeriodStart(-(int)_back)), Math.Min(Unix(PeriodStart(-(int)_back + 1)), now));
+    }
+
+    private (long From, long To) TimelineRange()
+    {
+        var now = ByteFormat.UnixNow();
+        return IsCalendar ? (Unix(PeriodStart(-(TimelineWindows - 1))), now) : (now - Span * TimelineWindows, now);
+    }
+
+    private static int Bucket(long span) => span <= 3 * 3600 ? 60 : span <= 86400 ? 300 : span <= 8 * 86400 ? 1800 : 7200;
+
+    private string RangeLabel() => RangeLabels.First(r => r.Kind == _range).Label;
+
+    private string WindowTitle()
+    {
+        var (from, to) = Window();
+        var start = DateTimeOffset.FromUnixTimeSeconds(from).ToLocalTime();
+        var end = DateTimeOffset.FromUnixTimeSeconds(to).ToLocalTime();
+        return _range switch
+        {
+            RangeKind.Today => _back == 0 ? "Today" : _back == 1 ? "Yesterday" : start.ToString("ddd d MMM", CultureInfo.CurrentCulture),
+            RangeKind.ThisWeek => _back == 0 ? "This week" : "Week of " + start.ToString("d MMM", CultureInfo.CurrentCulture),
+            RangeKind.ThisMonth => _back == 0 ? "This month" : start.ToString("MMMM yyyy", CultureInfo.CurrentCulture),
+            _ when _back == 0 => RangeLabel(),
+            _ => $"{RangeLabel()} to {end.ToString(Span >= 86400 ? "d MMM HH:mm" : "HH:mm", CultureInfo.CurrentCulture)}",
+        };
+    }
+
+    private void UpdateRangeText()
+    {
+        RangeText.Text = WindowTitle();
+        var (from, to) = Window();
+        Timeline.SetWindow(from, to);
+    }
+
+    private void Range_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = RangeButton, Placement = PlacementMode.Bottom, VerticalOffset = 6 };
+        foreach (var (kind, label) in RangeLabels)
+        {
+            if (kind == RangeKind.Today)
+                menu.Items.Add(new Separator());
+            var item = new MenuItem { Header = label, IsChecked = kind == _range };
+            item.Click += (_, _) => SetRange(kind);
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    private void SetRange(RangeKind kind)
+    {
+        _range = kind;
+        _back = 0;
+        _ = RefreshAsync();
+        _ = RefreshTimelineAsync();
+    }
+
+    private void Timeline_WindowMoved(double end)
+    {
+        var now = ByteFormat.UnixNow();
+        long back;
+        if (!IsCalendar)
+        {
+            var snap = Bucket(Span);
+            var (timelineFrom, _) = TimelineRange();
+            back = Math.Clamp((now - (long)end) / snap * snap, 0, Math.Max(0, now - timelineFrom - Span));
+        }
+        else
+        {
+            back = TimelineWindows - 1;
+            for (var k = 0; k < TimelineWindows; k++)
+            {
+                if (end > Unix(PeriodStart(-k)))
+                {
+                    back = k;
+                    break;
+                }
+            }
+        }
+        if (back == _back)
+            return;
+        _back = back;
+        UpdateRangeText();
+    }
+
+    // ---- Refresh ----
 
     private void OnLiveUpdated()
     {
-        UpdateLegend();
         _tick++;
-        if (_mode == Mode.Map)
+        var last = App.Live.Samples.Count > 0 ? App.Live.Samples[^1] : null;
+        var (rateIn, rateOut) = last is null ? (0, 0) : Traffic(last);
+        InRateText.Text = ByteFormat.Rate(rateIn);
+        OutRateText.Text = ByteFormat.Rate(rateOut);
+
+        if (!IsLive)
         {
-            if ((_scale == Scale.Live && _tick % 5 == 0) || (_geoDownloading && _tick % 2 == 0))
-                _ = RefreshMapAsync();
+            if (_mode == Mode.Map && _geoDownloading && _tick % 2 == 0)
+                _ = RefreshMapAsync(Window());
             return;
         }
-        if (_scale != Scale.Live)
-            return;
-        RenderLive();
-        if (_mode == Mode.Apps && _tick % 2 == 0)
-            UpdateLiveApps();
+
+        var (totalIn, totalOut) = LiveTotals();
+        ShowTotals(totalIn, totalOut);
+        if (_mode == Mode.Graph)
+            RenderLive();
+        if (_tick % 2 == 0 && AppsPanel.Visibility == Visibility.Visible)
+            ShowFilterApps(LiveAppRows());
+        if (_tick % 5 == 0)
+        {
+            _ = RefreshNetworkSplitAsync(Window());
+            if (_mode == Mode.Usage)
+                _ = RefreshUsageAsync(Window());
+            else if (_mode == Mode.Map)
+                _ = RefreshMapAsync(Window());
+            UpdateRangeText();
+        }
+        if (_tick % 60 == 0)
+            _ = RefreshTimelineAsync();
     }
 
     private async Task RefreshAsync()
     {
-        UpdateLegend();
-        if (_mode == Mode.Map)
+        if (!_active)
+            return;
+        var version = ++_version;
+        UpdateRangeText();
+        var window = Window();
+        var live = IsLive;
+        Connections.SetRange(window.From, window.To, live, live ? "Live connections" : $"Connections · {WindowTitle()}");
+        _ = RefreshNetworkSplitAsync(window);
+
+        if (live)
         {
-            await RefreshMapAsync();
-        }
-        else if (_scale == Scale.Live)
-        {
+            var (totalIn, totalOut) = LiveTotals();
+            ShowTotals(totalIn, totalOut);
             RenderLive();
-            UpdateLiveApps();
+            ShowFilterApps(LiveAppRows());
         }
         else
         {
-            await RefreshHistoryAsync();
+            await RefreshHistoryGraphAsync(window, version);
+            if (AppsPanel.Visibility == Visibility.Visible)
+            {
+                var usage = await App.Service.SendAsync(new Request { Op = Ops.AppUsage, From = window.From, To = window.To });
+                if (version == _version && usage.Usage is { } rows)
+                    ShowFilterApps(rows);
+            }
         }
+
+        if (_mode == Mode.Usage)
+            await RefreshUsageAsync(window);
+        else if (_mode == Mode.Map)
+            await RefreshMapAsync(window);
     }
 
     private (long In, long Out) Traffic(LiveSample sample)
@@ -101,24 +300,56 @@ public partial class GraphView : UserControl, IPage
         return (0, 0);
     }
 
-    private bool ShowMarkers => _mode == Mode.Traffic && _filterKey is null;
+    private (long In, long Out) LiveTotals()
+    {
+        long totalIn = 0, totalOut = 0;
+        foreach (var sample in App.Live.Samples)
+        {
+            var (bytesIn, bytesOut) = Traffic(sample);
+            totalIn += bytesIn;
+            totalOut += bytesOut;
+        }
+        return (totalIn, totalOut);
+    }
+
+    private void ShowTotals(long totalIn, long totalOut)
+    {
+        InTotalText.Text = ByteFormat.Size(totalIn);
+        OutTotalText.Text = ByteFormat.Size(totalOut);
+        AllTotalText.Text = ByteFormat.Size(totalIn + totalOut);
+        Gauge.SetValues(totalIn, totalOut);
+    }
+
+    private async Task RefreshNetworkSplitAsync((long From, long To) window)
+    {
+        var totals = (await App.Service.SendAsync(new Request { Op = Ops.Totals, From = window.From, To = window.To })).Totals;
+        if (totals is null)
+            return;
+        long wanIn = totals.In - totals.LanIn, wanOut = totals.Out - totals.LanOut;
+        WanText.Text = ByteFormat.Size(wanIn + wanOut);
+        LanText.Text = ByteFormat.Size(totals.LanIn + totals.LanOut);
+        const double barWidth = 170;
+        var max = Math.Max(1.0, Math.Max(wanIn + wanOut, totals.LanIn + totals.LanOut));
+        WanInBar.Width = barWidth * wanIn / max;
+        WanOutBar.Width = barWidth * wanOut / max;
+        LanInBar.Width = barWidth * totals.LanIn / max;
+        LanOutBar.Width = barWidth * totals.LanOut / max;
+    }
+
+    private bool ShowMarkers => _filterKey is null;
 
     private void RenderLive()
     {
         var samples = App.Live.Samples;
         var points = new GraphPoint[samples.Count];
-        long totalIn = 0, totalOut = 0;
         for (var i = 0; i < samples.Count; i++)
         {
             var (bytesIn, bytesOut) = Traffic(samples[i]);
             points[i] = new GraphPoint(samples[i].Time, bytesIn, bytesOut);
-            totalIn += bytesIn;
-            totalOut += bytesOut;
         }
         var end = samples.Count > 0 ? samples[^1].Time : ByteFormat.UnixNow();
         Graph.SetData(points, end - LiveStore.Capacity, end);
         Graph.SetMarkers(ShowMarkers ? LiveMarkers(samples) : []);
-        RangeTotalText.Text = $"Last 5 min  \u2193 {ByteFormat.Size(totalIn)}  \u2191 {ByteFormat.Size(totalOut)}";
     }
 
     /// <summary>Apps that sent or received traffic after at least <see cref="LiveQuietSeconds"/> of silence.</summary>
@@ -152,7 +383,7 @@ public partial class GraphView : UserControl, IPage
         return new GraphMarker(time, info?.Name ?? System.IO.Path.GetFileName(key), info?.Path);
     }
 
-    private void UpdateLiveApps()
+    private static List<UsageRow> LiveAppRows()
     {
         var totals = new Dictionary<string, (long In, long Out)>();
         foreach (var sample in App.Live.Samples)
@@ -163,47 +394,23 @@ public partial class GraphView : UserControl, IPage
                 totals[app.Key] = (t.In + app.In, t.Out + app.Out);
             }
         }
-        var rows = totals
+        return totals
             .OrderByDescending(t => t.Value.In + t.Value.Out)
-            .Take(100)
+            .Take(200)
             .Select(t =>
             {
                 var info = App.Live.GetApp(t.Key);
                 return new UsageRow { Key = t.Key, Name = info?.Name ?? t.Key, Path = info?.Path, In = t.Value.In, Out = t.Value.Out };
             })
             .ToList();
-        SyncApps(rows);
     }
 
-    private (long From, long To, int Bucket) Range()
+    private async Task RefreshHistoryGraphAsync((long From, long To) window, int version)
     {
-        var to = ByteFormat.UnixNow();
-        var (span, bucket) = _scale switch
-        {
-            Scale.Live => (LiveStore.Capacity, 60),
-            Scale.Hours3 => (3 * 3600L, 60),
-            Scale.Day => (86400L, 300),
-            _ => (7 * 86400L, 1800),
-        };
-        return (to - span, to, bucket);
-    }
-
-    private async Task RefreshHistoryAsync()
-    {
-        if (_mode == Mode.Map)
-        {
-            if (_scale != Scale.Live)
-                await RefreshMapAsync();
-            return;
-        }
-        if (_scale == Scale.Live)
-            return;
-
-        var (from, to, bucket) = Range();
-        var scale = _scale;
-
+        var (from, to) = window;
+        var bucket = Bucket(to - from);
         var response = await App.Service.SendAsync(new Request { Op = Ops.Series, From = from, To = to, BucketSeconds = bucket, AppKey = _filterKey });
-        if (scale != _scale || response.Series is not { } series)
+        if (version != _version || response.Series is not { } series)
             return;
 
         var byTime = series.ToDictionary(p => p.Time);
@@ -217,33 +424,100 @@ public partial class GraphView : UserControl, IPage
             totalOut += p?.Out ?? 0;
         }
         Graph.SetData(points.ToArray(), from, to);
-        RangeTotalText.Text = $"In range  \u2193 {ByteFormat.Size(totalIn)}  \u2191 {ByteFormat.Size(totalOut)}";
+        ShowTotals(totalIn, totalOut);
 
         if (ShowMarkers)
         {
             var starts = await App.Service.SendAsync(new Request { Op = Ops.AppStarts, From = from, To = to, BucketSeconds = bucket });
-            if (scale == _scale && ShowMarkers)
+            if (version == _version && ShowMarkers)
                 Graph.SetMarkers(starts.Starts?.Select(s => Marker(s.AppKey, s.Time)).OfType<GraphMarker>().ToList() ?? []);
         }
         else
         {
             Graph.SetMarkers([]);
         }
+    }
 
-        if (_mode == Mode.Apps)
+    private async Task RefreshTimelineAsync()
+    {
+        if (!_active)
+            return;
+        var (from, to) = TimelineRange();
+        var bucket = (int)Math.Max(60, (to - from) / 160 / 60 * 60);
+        var response = await App.Service.SendAsync(new Request { Op = Ops.Series, From = from, To = to, BucketSeconds = bucket, AppKey = _filterKey });
+        if (response.Series is not { } series)
+            return;
+        var byTime = series.ToDictionary(p => p.Time);
+        var points = new List<GraphPoint>();
+        for (var t = from / bucket * bucket; t <= to; t += bucket)
         {
-            var usage = await App.Service.SendAsync(new Request { Op = Ops.AppUsage, From = from, To = to });
-            if (scale == _scale && usage.Usage is { } rows)
-                SyncApps(rows.Take(100).ToList());
+            byTime.TryGetValue(t, out var p);
+            points.Add(new GraphPoint(t, p?.In ?? 0, p?.Out ?? 0));
+        }
+        Timeline.SetData(points.ToArray(), from, to);
+        UpdateRangeText();
+    }
+
+    // ---- Usage columns ----
+
+    private async Task RefreshUsageAsync((long From, long To) window)
+    {
+        var (from, to) = window;
+        var apps = IsLive ? LiveAppRows() : (await App.Service.SendAsync(new Request { Op = Ops.AppUsage, From = from, To = to })).Usage;
+        if (apps is not null)
+        {
+            _syncing = true;
+            try
+            {
+                UsageRowVm.Sync(_usageApps, apps.Take(100).ToList());
+                UsageApps.SelectedItem = _usageAppKey is null ? null : _usageApps.FirstOrDefault(a => a.Key == _usageAppKey);
+            }
+            finally
+            {
+                _syncing = false;
+            }
+        }
+
+        var hostsFor = _usageAppKey ?? _filterKey;
+        HostsHeader.Text = hostsFor is null ? "Hosts" : $"Hosts · {App.Live.GetApp(hostsFor)?.Name ?? hostsFor}";
+        var hosts = await App.Service.SendAsync(new Request { Op = Ops.HostUsage, From = from, To = to, AppKey = hostsFor });
+        if (hosts.Usage is { } hostRows)
+            UsageRowVm.Sync(_usageHosts, hostRows.Take(100).ToList(), _ => HostGlyph);
+
+        var types = await App.Service.SendAsync(new Request { Op = Ops.TrafficTypes, From = from, To = to });
+        if (types.Usage is { } typeRows)
+            UsageRowVm.Sync(_usageTypes, typeRows, _ => TypeGlyph);
+
+        var map = await App.Service.SendAsync(new Request { Op = Ops.Map, From = from, To = to, AppKey = _filterKey });
+        if (map.Map is { } mapRows)
+        {
+            var countries = ByCountry(mapRows);
+            UsageRowVm.Sync(_usageCountries,
+                countries.Select(c => new UsageRow { Key = c.Code, Name = WorldData.CountryName(c.Code), In = c.In, Out = c.Out }).ToList(),
+                row => string.Join(", ", countries.First(c => c.Code == row.Key).Apps.Take(3).Select(a => ToMapApp(a).Name)));
         }
     }
 
-    private async Task RefreshMapAsync()
+    private void UsageApps_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        var (from, to, _) = Range();
-        var scale = _scale;
-        var response = await App.Service.SendAsync(new Request { Op = Ops.Map, From = from, To = to, AppKey = _filterKey });
-        if (scale != _scale || _mode != Mode.Map)
+        if (_syncing)
+            return;
+        _usageAppKey = (UsageApps.SelectedItem as UsageRowVm)?.Key;
+        _ = RefreshUsageAsync(Window());
+    }
+
+    // ---- Map ----
+
+    private static List<(string Code, long In, long Out, List<MapRow> Apps)> ByCountry(List<MapRow> rows) => rows
+        .GroupBy(r => r.Country, StringComparer.OrdinalIgnoreCase)
+        .Select(g => (Code: g.Key.ToUpperInvariant(), In: g.Sum(r => r.In), Out: g.Sum(r => r.Out), Apps: g.OrderByDescending(r => r.In + r.Out).ToList()))
+        .OrderByDescending(c => c.In + c.Out)
+        .ToList();
+
+    private async Task RefreshMapAsync((long From, long To) window)
+    {
+        var response = await App.Service.SendAsync(new Request { Op = Ops.Map, From = window.From, To = window.To, AppKey = _filterKey });
+        if (_mode != Mode.Map)
             return;
 
         UpdateGeoPrompt(response.Geo, response.Ok ? null : response.Error);
@@ -255,12 +529,7 @@ public partial class GraphView : UserControl, IPage
 
     private void RenderMap()
     {
-        var byCountry = _mapRows
-            .GroupBy(r => r.Country, StringComparer.OrdinalIgnoreCase)
-            .Select(g => (Code: g.Key.ToUpperInvariant(), In: g.Sum(r => r.In), Out: g.Sum(r => r.Out), Apps: g.OrderByDescending(r => r.In + r.Out).ToList()))
-            .OrderByDescending(c => c.In + c.Out)
-            .ToList();
-
+        var byCountry = ByCountry(_mapRows);
         var bubbles = new List<CountryBubble>();
         foreach (var country in byCountry)
         {
@@ -289,9 +558,7 @@ public partial class GraphView : UserControl, IPage
             var app = App.Live.GetApp(a.AppKey);
             return new UsageRow { Key = a.AppKey, Name = app?.Name ?? a.AppKey, Path = app?.Path, In = a.In, Out = a.Out };
         }).ToList() ?? []);
-
-        long totalIn = byCountry.Sum(c => c.In), totalOut = byCountry.Sum(c => c.Out);
-        RangeTotalText.Text = $"{byCountry.Count} countries  \u2193 {ByteFormat.Size(totalIn)}  \u2191 {ByteFormat.Size(totalOut)}";
+        CountryCard.Visibility = byCountry.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static MapApp ToMapApp(MapRow row)
@@ -320,74 +587,22 @@ public partial class GraphView : UserControl, IPage
         UpdateGeoPrompt(response.Geo, response.Ok ? null : response.Error);
     }
 
-    private void SyncApps(List<UsageRow> rows)
-    {
-        _syncing = true;
-        try
-        {
-            UsageRowVm.Sync(_apps, rows);
-            AppsList.SelectedItem = _filterKey is null ? null : _apps.FirstOrDefault(a => a.Key == _filterKey);
-        }
-        finally
-        {
-            _syncing = false;
-        }
-    }
-
-    private void UpdateLegend()
-    {
-        var samples = App.Live.Samples;
-        var (bytesIn, bytesOut) = samples.Count > 0 ? Traffic(samples[^1]) : (0, 0);
-        InRateText.Text = ByteFormat.Rate(bytesIn);
-        OutRateText.Text = ByteFormat.Rate(bytesOut);
-        SessionText.Text = $"Since service start  \u2193 {ByteFormat.Size(App.Live.SessionIn)}  \u2191 {ByteFormat.Size(App.Live.SessionOut)}";
-    }
-
-    private void Scale_Checked(object sender, RoutedEventArgs e)
-    {
-        if (sender is RadioButton { Tag: string tag } && Enum.TryParse<Scale>(tag, out var scale))
-        {
-            _scale = scale;
-            if (IsLoaded)
-                _ = RefreshAsync();
-        }
-    }
-
-    private void Mode_Checked(object sender, RoutedEventArgs e)
-    {
-        if (AppsPanel is null)
-            return;
-        _mode = ModeMap.IsChecked == true ? Mode.Map : ModeApps.IsChecked == true ? Mode.Apps : Mode.Traffic;
-        var map = _mode == Mode.Map;
-        var panel = _mode != Mode.Traffic;
-        AppsPanel.Visibility = panel ? Visibility.Visible : Visibility.Collapsed;
-        AppsColumn.Width = panel ? new GridLength(330) : new GridLength(0);
-        Graph.Visibility = map ? Visibility.Collapsed : Visibility.Visible;
-        MapPanel.Visibility = map ? Visibility.Visible : Visibility.Collapsed;
-        UpdatePanel();
-        if (_mode == Mode.Traffic && _filterKey is not null)
-            SetFilter(null);
-        else if (IsLoaded)
-            _ = RefreshAsync();
-    }
-
-    private void UpdatePanel()
-    {
-        var map = _mode == Mode.Map;
-        AppsList.Visibility = map ? Visibility.Collapsed : Visibility.Visible;
-        CountriesList.Visibility = map && _selectedCountry is null ? Visibility.Visible : Visibility.Collapsed;
-        CountryAppsList.Visibility = map && _selectedCountry is not null ? Visibility.Visible : Visibility.Collapsed;
-        PanelBack.Visibility = CountryAppsList.Visibility;
-        PanelTitle.Text = !map ? "Apps" : _selectedCountry is null ? "Countries" : $"Apps connecting to {WorldData.CountryName(_selectedCountry)}";
-    }
-
     private void SelectCountry(string? code)
     {
         if (_selectedCountry == code)
             return;
         _selectedCountry = code;
-        UpdatePanel();
+        UpdateCountryPanel();
         RenderMap();
+    }
+
+    private void UpdateCountryPanel()
+    {
+        var selected = _selectedCountry is not null;
+        CountriesList.Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
+        CountryAppsList.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        PanelBack.Visibility = CountryAppsList.Visibility;
+        PanelTitle.Text = selected ? $"Apps connecting to {WorldData.CountryName(_selectedCountry!)}" : "Countries";
     }
 
     private void CountriesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -398,32 +613,91 @@ public partial class GraphView : UserControl, IPage
 
     private void PanelBack_Click(object sender, RoutedEventArgs e) => SelectCountry(null);
 
-    private void AppsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_syncing)
-            SetFilter(AppsList.SelectedItem as UsageRowVm);
-    }
-
-    private void ClearFilter_Click(object sender, RoutedEventArgs e)
-    {
-        AppsList.SelectedItem = null;
-        SetFilter(null);
-    }
-
     private void Link_RequestNavigate(object sender, RequestNavigateEventArgs e)
     {
         Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
         e.Handled = true;
     }
 
-    private void SetFilter(UsageRowVm? row)
+    // ---- Mode and filter ----
+
+    private void Mode_Checked(object sender, RoutedEventArgs e)
     {
-        if (_filterKey == row?.Key)
+        if (Graph is null)
             return;
-        _filterKey = row?.Key;
-        FilterChip.Visibility = row is null ? Visibility.Collapsed : Visibility.Visible;
-        FilterText.Text = row?.Name;
-        FilterIcon.Source = IconCache.Get(row?.Path);
+        var previous = _mode;
+        _mode = ModeMap.IsChecked == true ? Mode.Map
+            : ModeUsage.IsChecked == true ? Mode.Usage
+            : ModeConnections.IsChecked == true ? Mode.Connections
+            : Mode.Graph;
+        Graph.Visibility = _mode == Mode.Graph ? Visibility.Visible : Visibility.Collapsed;
+        UsagePanel.Visibility = _mode == Mode.Usage ? Visibility.Visible : Visibility.Collapsed;
+        MapPanel.Visibility = _mode == Mode.Map ? Visibility.Visible : Visibility.Collapsed;
+        Connections.Visibility = _mode == Mode.Connections ? Visibility.Visible : Visibility.Collapsed;
+        if (previous == Mode.Connections)
+            Connections.Deactivate();
+        if (_mode == Mode.Connections && _active)
+            Connections.Activate();
         _ = RefreshAsync();
+    }
+
+    private void Filter_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (AppsPanel is null)
+            return;
+        var show = FilterButton.IsChecked == true;
+        AppsPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        AppsColumn.Width = show ? new GridLength(320) : new GridLength(0);
+        if (show)
+            _ = RefreshAsync();
+    }
+
+    private void CloseFilter_Click(object sender, RoutedEventArgs e) => FilterButton.IsChecked = false;
+
+    private void ShowFilterApps(List<UsageRow> rows)
+    {
+        _filterRows = rows;
+        var search = AppSearch.Text.Trim();
+        var visible = search.Length == 0 ? rows : rows.Where(r => r.Name.Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
+        _syncing = true;
+        try
+        {
+            UsageRowVm.Sync(_filterApps, visible);
+            AppsList.SelectedItem = _filterKey is null ? null : _filterApps.FirstOrDefault(a => a.Key == _filterKey);
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
+    private void AppSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        AppSearchHint.Visibility = AppSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShowFilterApps(_filterRows);
+    }
+
+    private void AppsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_syncing && AppsList.SelectedItem is UsageRowVm row)
+            SetFilter(row.Key, row.Name, row.Path);
+    }
+
+    private void ClearFilter_Click(object sender, RoutedEventArgs e)
+    {
+        AppsList.SelectedItem = null;
+        SetFilter(null, null, null);
+    }
+
+    private void SetFilter(string? key, string? name, string? path)
+    {
+        if (_filterKey == key)
+            return;
+        _filterKey = key;
+        FilterChip.Visibility = key is null ? Visibility.Collapsed : Visibility.Visible;
+        FilterText.Text = name;
+        FilterIcon.Source = IconCache.Get(path);
+        _ = RefreshAsync();
+        _ = RefreshTimelineAsync();
     }
 }

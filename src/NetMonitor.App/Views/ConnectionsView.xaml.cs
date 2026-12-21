@@ -71,7 +71,9 @@ public partial class ConnectionsView : UserControl, IPage
     private readonly Dictionary<string, ConnectionRowVm> _byKey = new();
     private readonly DispatcherTimer _liveTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _searchTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
-    private string _range = "Live";
+    private bool _live = true;
+    private long _from;
+    private long _to;
     private bool _busy;
 
     public ConnectionsView()
@@ -88,7 +90,7 @@ public partial class ConnectionsView : UserControl, IPage
 
     public void Activate()
     {
-        if (_range == "Live")
+        if (_live)
             _liveTimer.Start();
         _ = RefreshAsync(reorder: true);
     }
@@ -99,7 +101,32 @@ public partial class ConnectionsView : UserControl, IPage
         _searchTimer.Stop();
     }
 
-    private bool IsLive => _range == "Live";
+    /// <summary>Shows open connections (<paramref name="live"/>) or closed connections that overlap [from, to].</summary>
+    public void SetRange(long from, long to, bool live, string title)
+    {
+        if (live == _live && from == _from && to == _to)
+            return;
+        var modeChanged = live != _live;
+        _live = live;
+        _from = from;
+        _to = to;
+        RangeTitle.Text = title;
+        TimeHeader.Text = live ? "Last activity" : "Ended";
+        if (modeChanged)
+        {
+            _rows.Clear();
+            _byKey.Clear();
+        }
+        if (!IsLoaded)
+            return;
+        if (live)
+            _liveTimer.Start();
+        else
+            _liveTimer.Stop();
+        _ = RefreshAsync(reorder: true);
+    }
+
+    private bool IsLive => _live;
 
     private async Task RefreshAsync(bool reorder = false)
     {
@@ -116,15 +143,7 @@ public partial class ConnectionsView : UserControl, IPage
             }
             else
             {
-                var to = ByteFormat.UnixNow();
-                var from = _range switch
-                {
-                    "Hour" => to - 3600,
-                    "Week" => to - 7 * 86400L,
-                    "Month" => to - 30 * 86400L,
-                    _ => new DateTimeOffset(DateTime.Today).ToUnixTimeSeconds(),
-                };
-                response = await App.Service.SendAsync(new Request { Op = Ops.ConnectionHistory, From = from, To = to, Text = search });
+                response = await App.Service.SendAsync(new Request { Op = Ops.ConnectionHistory, From = _from, To = _to, Text = search });
             }
 
             if (response.Connections is not { } connections)
@@ -218,23 +237,6 @@ public partial class ConnectionsView : UserControl, IPage
         }
     }
 
-    private void Range_Checked(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton { Tag: string tag })
-            return;
-        _range = tag;
-        if (!IsLoaded)
-            return;
-        TimeHeader.Text = IsLive ? "Last activity" : "Ended";
-        _rows.Clear();
-        _byKey.Clear();
-        if (IsLive)
-            _liveTimer.Start();
-        else
-            _liveTimer.Stop();
-        _ = RefreshAsync(reorder: true);
-    }
-
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -298,7 +300,7 @@ public partial class ConnectionsView : UserControl, IPage
             app.Mode = AppModes.Block;
             app.Blocked = true;
         }
-        App.Toasts.Show($"Blocked {row.Info.AppName}", "It can no longer use the network. Change this on the Firewall tab.", row.Info.AppPath);
+        App.Toasts.Show($"Blocked {row.Info.AppName}", "It can no longer use the network. Change this on the Firewall Protect tab.", row.Info.AppPath);
         UpdateActionBar();
     }
 

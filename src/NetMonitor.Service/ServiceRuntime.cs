@@ -22,6 +22,7 @@ internal sealed class ServiceRuntime : IDisposable
     private readonly PipeServer _pipe;
     private readonly string _dataDirectory;
     private readonly ProtectionManager _protection;
+    private readonly FirewallPolicy _firewall;
     private SystemWatcher? _watcher;
 
     public MonitorEngine Engine { get; }
@@ -36,6 +37,8 @@ internal sealed class ServiceRuntime : IDisposable
         _geo = new GeoIpDatabase(dataDirectory);
         _geo.Updated += () => Task.Run(BackfillCountries);
         Engine = new MonitorEngine(_store, _hosts, _geo);
+        _firewall = new FirewallPolicy(_store);
+        Engine.FirewallEnabled = () => _firewall.Enabled;
         _protection = new ProtectionManager(dataDirectory, _geo, _store, () => Engine.Settings);
         _pipe = new PipeServer(HandleAsync);
     }
@@ -85,6 +88,9 @@ internal sealed class ServiceRuntime : IDisposable
     {
         try
         {
+            _firewall.Reconcile();
+            if (!_firewall.Enabled)
+                return;
             foreach (var app in _store.Apps())
             {
                 if (app.Mode != AppModes.Allow && (app.Path is null || !FirewallManager.HasRules(app.Path)))
@@ -132,6 +138,14 @@ internal sealed class ServiceRuntime : IDisposable
                 return new Response { Connections = _store.ConnectionHistory(request.From, request.To, request.Text, 5000) };
             case Ops.Protection:
                 return new Response { Protection = _protection.Status };
+            case Ops.TrafficTypes:
+                return new Response { Usage = TrafficTypeUsage(request.From, request.To) };
+            case Ops.Totals:
+                return new Response { Totals = Totals(request.From, request.To) };
+            case Ops.Firewall:
+                return new Response { Firewall = _firewall.State(Engine.Settings.AskToConnect) };
+            case Ops.SetFirewall when request.Firewall is { } change:
+                return await SetFirewallAsync(change, cancel);
             case Ops.Devices:
                 return new Response { Devices = await DeviceScanner.GetDevicesAsync(request.Flag, cancel) };
             case Ops.GetSettings:
@@ -164,14 +178,58 @@ internal sealed class ServiceRuntime : IDisposable
 
     private async Task<Response> SetAppModeAsync(string? appKey, int mode, CancellationToken cancel)
     {
-        if (mode is < AppModes.Allow or > AppModes.LocalOnly)
+        if (mode is < AppModes.Allow or > AppModes.Max)
             return Response.Fail("Unknown firewall mode.");
         if (appKey is null || _store.AppPath(appKey) is not { } path)
             return Response.Fail("This application cannot be blocked (no executable path).");
-        await Task.Run(() => FirewallManager.SetMode(path, mode), cancel);
+        if (_firewall.Enabled)
+            await Task.Run(() => FirewallManager.SetMode(path, mode), cancel);
         _store.SetMode(appKey, mode);
         Log.Info($"Firewall mode {mode} for {path}");
         return new Response();
+    }
+
+    private async Task<Response> SetFirewallAsync(FirewallChange change, CancellationToken cancel)
+    {
+        if (change.AskToConnect is { } ask && ask != Engine.Settings.AskToConnect)
+        {
+            Engine.Settings.AskToConnect = ask;
+            _store.SaveSettings(Engine.Settings);
+        }
+        var error = await _firewall.ApplyAsync(change, cancel);
+        var state = _firewall.State(Engine.Settings.AskToConnect);
+        return error is null ? new Response { Firewall = state } : new Response { Ok = false, Error = error, Firewall = state };
+    }
+
+    /// <summary>Traffic grouped by kind (HTTPS, DNS, QUIC…), from closed and still-open connections.</summary>
+    private List<UsageRow> TrafficTypeUsage(long from, long to)
+    {
+        var totals = new Dictionary<string, (long In, long Out)>();
+        foreach (var (protocol, port, bytesIn, bytesOut) in _store.ConnectionTraffic(from, to).Concat(Engine.OpenConnectionTraffic(from, to)))
+        {
+            var name = TrafficTypes.Name(Monitoring.ConnectionTracker.ProtocolName(protocol), port);
+            var t = totals.GetValueOrDefault(name);
+            totals[name] = (t.In + bytesIn, t.Out + bytesOut);
+        }
+        return [.. totals
+            .Select(t => new UsageRow { Key = t.Key, Name = t.Key, In = t.Value.In, Out = t.Value.Out })
+            .OrderByDescending(r => r.In + r.Out)];
+    }
+
+    private TrafficTotals Totals(long from, long to)
+    {
+        var totals = new TrafficTotals();
+        foreach (var (ip, bytesIn, bytesOut) in _store.HostTotals(from, to))
+        {
+            totals.In += bytesIn;
+            totals.Out += bytesOut;
+            if (IPAddress.TryParse(ip, out var address) && GeoIpDatabase.IsLocal(address))
+            {
+                totals.LanIn += bytesIn;
+                totals.LanOut += bytesOut;
+            }
+        }
+        return totals;
     }
 
     public void Dispose()
