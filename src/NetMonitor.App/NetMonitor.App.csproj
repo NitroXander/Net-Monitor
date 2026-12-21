@@ -9,6 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>NetMonitor</AssemblyName>
     <RootNamespace>NetMonitor.App</RootNamespace>
+    <ApplicationIcon>Assets\NetMonitor.ico</ApplicationIcon>
 
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
@@ -28,6 +29,7 @@
   <ItemGroup>
     <Resource Include="Assets\world.map" />
     <Resource Include="Assets\countries.csv" />
+    <Resource Include="Assets\NetMonitor.ico" />
   </ItemGroup>
 
   <ItemGroup>

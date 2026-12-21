@@ -232,9 +232,10 @@ open a **Developer PowerShell for VS** and publish from there.
   (automatic start, restarts on failure) and starts it.
 - **Start with Windows** — *Settings → General* adds the tray app to your sign-in (per user, `HKCU\...\Run`).
 - **Uninstall** — *Settings → Service → Uninstall service*, or `NetMonitor.Service.exe --uninstall` as administrator.
-  Then delete the app folder and, if you want, the data folder (below).
-  Blocked apps are unblocked by removing the rules: in an administrator PowerShell,
-  `Get-NetFirewallRule -DisplayName "NetMonitor Block*" | Remove-NetFirewallRule`.
+  This also removes everything NetMonitor changed in Windows: its firewall rules (blocked apps, Block All,
+  countries), its block list section in the hosts file, and firewall auditing if the blocked log turned it on.
+  Your history stays in the data folder (below), so reinstalling picks up where you left off. To remove
+  everything, delete the app folder and the data folder too.
 
 ## Service command line
 

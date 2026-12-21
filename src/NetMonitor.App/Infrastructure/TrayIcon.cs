@@ -103,41 +103,39 @@ public sealed class TrayIcon : IDisposable
     }
 }
 
-/// <summary>Application icon drawn at runtime: a small traffic graph in the incoming/outgoing colours.</summary>
+/// <summary>The application icon (Assets/NetMonitor.ico, made by tools/build-icon.ps1): a small traffic graph in the incoming/outgoing colours.</summary>
 public static class AppIcon
 {
+    private static readonly Uri Source = new("pack://application:,,,/Assets/NetMonitor.ico");
     private static Drawing.Icon? s_drawing;
     private static ImageSource? s_image;
 
-    public static Drawing.Icon Win32Icon => s_drawing ??= Create();
+    /// <summary>Tray-sized icon for the current DPI.</summary>
+    public static Drawing.Icon Win32Icon
+    {
+        get
+        {
+            if (s_drawing is null)
+            {
+                using var stream = Application.GetResourceStream(Source).Stream;
+                s_drawing = new Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
+            }
+            return s_drawing;
+        }
+    }
 
+    /// <summary>All sizes, so windows and the taskbar pick a sharp one; as an image it shows the largest.</summary>
     public static ImageSource Image
     {
         get
         {
             if (s_image is null)
             {
-                var bitmap = Imaging.CreateBitmapSourceFromHIcon(Win32Icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                bitmap.Freeze();
-                s_image = bitmap;
+                var frame = BitmapFrame.Create(Source, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                frame.Freeze();
+                s_image = frame;
             }
             return s_image;
         }
-    }
-
-    private static Drawing.Icon Create()
-    {
-        using var bitmap = new Drawing.Bitmap(32, 32);
-        using (var g = Drawing.Graphics.FromImage(bitmap))
-        {
-            g.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var background = new Drawing.SolidBrush(Drawing.Color.FromArgb(0x1E, 0x22, 0x32));
-            g.FillEllipse(background, 0, 0, 31, 31);
-            using var incoming = new Drawing.Pen(Drawing.Color.FromArgb(0xF4, 0xC4, 0x30), 3f);
-            using var outgoing = new Drawing.Pen(Drawing.Color.FromArgb(0xE8, 0x46, 0x7C), 3f);
-            g.DrawLines(incoming, new Drawing.PointF[] { new(5, 21), new(11, 14), new(16, 18), new(22, 8), new(27, 12) });
-            g.DrawLines(outgoing, new Drawing.PointF[] { new(5, 25), new(11, 22), new(16, 24), new(22, 18), new(27, 21) });
-        }
-        return Drawing.Icon.FromHandle(bitmap.GetHicon());
     }
 }

@@ -180,7 +180,7 @@ internal sealed partial class BlockedLog : IDisposable
         return map;
     }
 
-    private static void SetAuditing(bool on)
+    internal static void SetAuditing(bool on)
     {
         try
         {

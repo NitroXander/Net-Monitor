@@ -50,7 +50,15 @@ public partial class SettingsWindow : Window
             StartWithWindows.IsChecked = key?.GetValue(RunValue) is not null;
         AboutText.Text = $"NetMonitor {typeof(App).Assembly.GetName().Version?.ToString(3)}: an open-source network monitor and firewall for Windows.\n" +
                          $".NET {Environment.Version}, UI memory: {Environment.WorkingSet / 1048576} MB";
-        SourceInitialized += (_, _) => ThemeManager.ApplyTitleBar(this);
+        ThemeManager.ApplyWindowEffects(this);
+        Icon = AppIcon.Image;
+        TitleIcon.Source = AppIcon.Image;
+        StateChanged += (_, _) =>
+        {
+            // A maximized WindowChrome window overhangs the screen by the resize border.
+            Root.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
+            MaximizeButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+        };
         ThemeManager.Changed += OnThemeChanged;
         Closed += (_, _) => ThemeManager.Changed -= OnThemeChanged;
         Loaded += async (_, _) =>
@@ -60,7 +68,21 @@ public partial class SettingsWindow : Window
         };
     }
 
-    private void OnThemeChanged() => ThemeManager.ApplyTitleBar(this);
+    private void OnThemeChanged() => ThemeManager.ApplyWindowEffects(this);
+
+    // Settings has no taskbar button of its own, so minimizing takes the main window (and this one) down together.
+    private void Minimize_Click(object sender, RoutedEventArgs e)
+    {
+        if (Owner is { } owner)
+            owner.WindowState = WindowState.Minimized;
+        else
+            WindowState = WindowState.Minimized;
+    }
+
+    private void Maximize_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     public static void Show(Window? owner, string? page = null)
     {

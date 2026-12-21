@@ -4,7 +4,10 @@
         Title="NetMonitor Settings" Width="860" Height="600" MinWidth="720" MinHeight="460"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="{DynamicResource ToastBrush}" Foreground="{DynamicResource TextBrush}"
-        FontFamily="Segoe UI" FontSize="13">
+        FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="40" ResizeBorderThickness="6" GlassFrameThickness="-1" UseAeroCaptionButtons="False" CornerRadius="0" />
+    </WindowChrome.WindowChrome>
     <Window.Resources>
         <Style x:Key="NavItem" TargetType="ListBoxItem">
             <Setter Property="Cursor" Value="Hand" />
@@ -45,7 +48,30 @@
         </Style>
     </Window.Resources>
 
-    <Grid>
+    <Grid x:Name="Root" Background="{DynamicResource ToastBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Title bar, matching the main window -->
+        <Grid Background="{DynamicResource TitleBarBrush}">
+            <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" />
+            <StackPanel Orientation="Horizontal" Margin="14,0,0,0" VerticalAlignment="Center">
+                <Image x:Name="TitleIcon" Width="18" Height="18" VerticalAlignment="Center" />
+                <TextBlock Text="Settings" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0">
+                <Button Style="{StaticResource ChromeButton}" Background="#0A84FF" Content="&#xE921;" Click="Minimize_Click"
+                        WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Minimize" />
+                <Button x:Name="MaximizeButton" Style="{StaticResource ChromeButton}" Background="#30D158" Content="&#xE922;" Click="Maximize_Click"
+                        WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Maximize" />
+                <Button Style="{StaticResource ChromeButton}" Background="#FF453A" Content="&#xE8BB;" Click="Close_Click"
+                        WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Close" />
+            </StackPanel>
+        </Grid>
+
+    <Grid Grid.Row="1">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="210" />
             <ColumnDefinition Width="*" />
@@ -297,5 +323,6 @@
                 <TextBlock x:Name="SaveError" Foreground="{DynamicResource OutBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
             </DockPanel>
         </Border>
+    </Grid>
     </Grid>
 </Window>

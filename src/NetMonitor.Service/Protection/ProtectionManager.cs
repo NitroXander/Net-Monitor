@@ -213,6 +213,12 @@ internal sealed partial class ProtectionManager : IDisposable
         return text[..begin] + text[after..];
     }
 
+    public static void RemoveHostsSection()
+    {
+        if (HostsHasSection())
+            WriteHosts([]);
+    }
+
     private static void WriteHosts(HashSet<string> domains)
     {
         var original = File.Exists(HostsPath) ? File.ReadAllText(HostsPath) : "";
