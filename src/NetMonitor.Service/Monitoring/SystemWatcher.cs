@@ -62,8 +62,12 @@ internal sealed class SystemWatcher : IDisposable
     {
         foreach (var (key, value) in after)
         {
+            // The hosts entry always exists; a new key only means the snapshot format changed.
             if (!before.TryGetValue(key, out var old))
-                Report(key, value, added: true);
+            {
+                if (!key.StartsWith("hosts|", StringComparison.Ordinal))
+                    Report(key, value, added: true);
+            }
             else if (old != value)
                 Report(key, value, added: false);
         }
@@ -123,9 +127,11 @@ internal sealed class SystemWatcher : IDisposable
 
         if (File.Exists(HostsPath))
         {
-            var bytes = File.ReadAllBytes(HostsPath);
-            var lines = File.ReadAllLines(HostsPath).Count(l => l.Trim() is { Length: > 0 } t && !t.StartsWith('#'));
-            entries["hosts|hosts"] = $"{lines} active entr{(lines == 1 ? "y" : "ies")} (sha256 {Convert.ToHexString(SHA256.HashData(bytes))[..16]})";
+            // NetMonitor's own block-list section is left out so applying a block list isn't reported as a change.
+            var text = Protection.ProtectionManager.WithoutSection(File.ReadAllText(HostsPath)).TrimEnd();
+            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            var lines = text.Split('\n').Count(l => l.Trim() is { Length: > 0 } t && !t.StartsWith('#'));
+            entries["hosts|contents"] = $"{lines} active entr{(lines == 1 ? "y" : "ies")} (sha256 {Convert.ToHexString(SHA256.HashData(bytes))[..16]})";
         }
         // Same normalisation as the file on disk, so a reloaded snapshot compares equal.
         return entries.ToDictionary(e => Clean(e.Key), e => Clean(e.Value), StringComparer.OrdinalIgnoreCase);

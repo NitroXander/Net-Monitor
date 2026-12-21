@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using static NetMonitor.Service.Capture.EtwNative;
@@ -101,17 +102,27 @@ internal sealed unsafe class KernelNetworkTrace : IDisposable
                 default: return;
             }
 
-            // Payload layout (TcpIp/UdpIp v2): uint32 PID, uint32 size, daddr (4 or 16 bytes), ...
+            // Payload layout (TcpIp/UdpIp v2): uint32 PID, uint32 size, daddr, saddr (4 or 16 bytes each),
+            // dport, sport (uint16, network byte order). For TCP daddr/dport are always the remote end; for UDP
+            // they are the packet's destination, so on receive the remote end is saddr/sport.
             var data = (byte*)record->UserData;
-            if (record->UserDataLength < (ipv6 ? 24 : 12))
+            if (record->UserDataLength < (ipv6 ? 44 : 20))
                 return;
 
             var pid = *(int*)data;
             var size = *(uint*)(data + 4);
+            var protocol = header.ProviderId == TcpIpProvider ? (byte)6 : (byte)17;
+            var swap = protocol == 17 && receive;
+            var addrSize = ipv6 ? 16 : 4;
+            var remoteAddr = data + 8 + (swap ? addrSize : 0);
+            var portOffset = 8 + 2 * addrSize;
+            var dport = BinaryPrimitives.ReverseEndianness(*(ushort*)(data + portOffset));
+            var sport = BinaryPrimitives.ReverseEndianness(*(ushort*)(data + portOffset + 2));
+            var (remotePort, localPort) = swap ? (sport, dport) : (dport, sport);
             if (ipv6)
-                sink.AddV6(pid, data + 8, size, receive);
+                sink.AddV6(pid, remoteAddr, remotePort, localPort, protocol, size, receive);
             else
-                sink.AddV4(pid, *(uint*)(data + 8), size, receive);
+                sink.AddV4(pid, *(uint*)remoteAddr, remotePort, localPort, protocol, size, receive);
         }
         catch
         {

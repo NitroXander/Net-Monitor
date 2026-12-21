@@ -16,7 +16,7 @@
             <StackPanel>
                 <TextBlock Text="Firewall" Style="{StaticResource Heading}" />
                 <TextBlock Style="{StaticResource SubText}" Margin="0,4,0,0"
-                           Text="Click Allowed / Blocked to change an app's internet access. Rules are enforced by Windows Firewall." />
+                           Text="Choose what each app may do: allow, block, block incoming connections, or local network only. Rules are enforced by Windows Firewall." />
             </StackPanel>
         </DockPanel>
 
@@ -29,7 +29,7 @@
                         <ColumnDefinition Width="110" />
                         <ColumnDefinition Width="110" />
                         <ColumnDefinition Width="110" />
-                        <ColumnDefinition Width="110" />
+                        <ColumnDefinition Width="190" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="1" Text="Application" Style="{StaticResource SubText}" />
                     <TextBlock Grid.Column="2" Text="Download" Style="{StaticResource SubText}" HorizontalAlignment="Right" />
@@ -47,7 +47,7 @@
                                     <ColumnDefinition Width="110" />
                                     <ColumnDefinition Width="110" />
                                     <ColumnDefinition Width="110" />
-                                    <ColumnDefinition Width="110" />
+                                    <ColumnDefinition Width="190" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xECAA;" Foreground="{DynamicResource SubTextBrush}" />
                                 <Image Width="20" Height="20" HorizontalAlignment="Left" Source="{Binding Path, Converter={StaticResource IconConverter}}" />
@@ -58,8 +58,14 @@
                                 <TextBlock Grid.Column="2" Text="{Binding InRateText}" Foreground="{DynamicResource InBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="3" Text="{Binding OutRateText}" Foreground="{DynamicResource OutBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="4" Text="{Binding RecentText}" Style="{StaticResource SubText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                <Button Grid.Column="5" Style="{StaticResource BlockToggle}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                        IsEnabled="{Binding CanBlock}" Click="Toggle_Click" />
+                                <ComboBox Grid.Column="5" Width="170" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          SelectedIndex="{Binding Mode, Mode=OneWay}" IsEnabled="{Binding CanBlock}"
+                                          SelectionChanged="Mode_SelectionChanged">
+                                    <ComboBoxItem Content="Allowed" />
+                                    <ComboBoxItem Content="Blocked" />
+                                    <ComboBoxItem Content="Block incoming" />
+                                    <ComboBoxItem Content="Local network only" />
+                                </ComboBox>
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>

@@ -43,6 +43,19 @@ internal sealed class UsageStore : IDisposable
             detail TEXT NOT NULL,
             app_key TEXT);
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS connections(
+            id INTEGER PRIMARY KEY,
+            app_id INTEGER NOT NULL,
+            host_id INTEGER NOT NULL,
+            remote_port INTEGER NOT NULL,
+            local_port INTEGER NOT NULL,
+            protocol INTEGER NOT NULL,
+            first_seen INTEGER NOT NULL,
+            last_seen INTEGER NOT NULL,
+            bytes_in INTEGER NOT NULL,
+            bytes_out INTEGER NOT NULL,
+            flag TEXT);
+        CREATE INDEX IF NOT EXISTS ix_connections_last ON connections(last_seen);
         """;
 
     private readonly SqliteConnection _db;
@@ -61,17 +74,126 @@ internal sealed class UsageStore : IDisposable
 
     private void Migrate()
     {
-        foreach (var column in new[] { "country", "domain" })
+        foreach (var (table, column, type) in new[] { ("hosts", "country", "TEXT"), ("hosts", "domain", "TEXT"), ("apps", "mode", "INTEGER NOT NULL DEFAULT 0") })
         {
             long exists;
             lock (_lock)
             {
-                using var info = Command("SELECT COUNT(*) FROM pragma_table_info('hosts') WHERE name = $c", ("$c", column));
+                using var info = Command($"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = $c", ("$c", column));
                 exists = (long)info.ExecuteScalar()!;
             }
             if (exists == 0)
-                Execute($"ALTER TABLE hosts ADD COLUMN {column} TEXT");
+            {
+                Execute($"ALTER TABLE {table} ADD COLUMN {column} {type}");
+                if (column == "mode")
+                    Execute("UPDATE apps SET mode = 1 WHERE blocked = 1");
+            }
         }
+        // NAT64 addresses used to get no country; let the backfill look them up again.
+        Execute("UPDATE hosts SET country = NULL WHERE country = '' AND ip LIKE '64:ff9b::%'");
+    }
+
+    public void WriteConnections(List<TrackedConnection> connections)
+    {
+        if (connections.Count == 0)
+            return;
+        lock (_lock)
+        {
+            using var tx = _db.BeginTransaction();
+            using var cmd = Command(
+                "INSERT INTO connections(app_id, host_id, remote_port, local_port, protocol, first_seen, last_seen, bytes_in, bytes_out, flag) " +
+                "VALUES($a, $h, $rp, $lp, $p, $f, $l, $i, $o, $flag)");
+            cmd.Transaction = tx;
+            var pa = cmd.Parameters.Add("$a", SqliteType.Integer);
+            var ph = cmd.Parameters.Add("$h", SqliteType.Integer);
+            var prp = cmd.Parameters.Add("$rp", SqliteType.Integer);
+            var plp = cmd.Parameters.Add("$lp", SqliteType.Integer);
+            var pp = cmd.Parameters.Add("$p", SqliteType.Integer);
+            var pf = cmd.Parameters.Add("$f", SqliteType.Integer);
+            var pl = cmd.Parameters.Add("$l", SqliteType.Integer);
+            var pi = cmd.Parameters.Add("$i", SqliteType.Integer);
+            var po = cmd.Parameters.Add("$o", SqliteType.Integer);
+            var pflag = cmd.Parameters.Add("$flag", SqliteType.Text);
+            cmd.Prepare();
+            foreach (var c in connections)
+            {
+                pa.Value = c.AppId;
+                ph.Value = c.HostId;
+                prp.Value = (int)c.RemotePort;
+                plp.Value = (int)c.LocalPort;
+                pp.Value = (int)c.Protocol;
+                pf.Value = c.First;
+                pl.Value = c.Last;
+                pi.Value = c.In;
+                po.Value = c.Out;
+                pflag.Value = (object?)c.Flag ?? DBNull.Value;
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    /// <summary>
+    /// Closed connections overlapping [from, to], newest first. <paramref name="text"/> matches app name or path,
+    /// domain, host name, IP, country code or remote port.
+    /// </summary>
+    public List<ConnectionInfo> ConnectionHistory(long from, long to, string? text, int limit)
+    {
+        var search = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        var sql =
+            "SELECT a.key, a.name, a.path, h.ip, COALESCE(h.domain, h.name), h.country, c.remote_port, c.local_port, c.protocol, " +
+            "c.bytes_in, c.bytes_out, c.first_seen, c.last_seen, c.flag FROM connections c " +
+            "JOIN apps a ON a.id = c.app_id JOIN hosts h ON h.id = c.host_id " +
+            "WHERE c.last_seen >= $f AND c.first_seen <= $t " +
+            (search is null ? "" :
+                "AND (a.name LIKE $like OR a.path LIKE $like OR h.ip LIKE $like OR h.domain LIKE $like OR h.name LIKE $like " +
+                "OR h.country = $upper OR CAST(c.remote_port AS TEXT) = $raw) ") +
+            "ORDER BY c.last_seen DESC LIMIT $limit";
+        lock (_lock)
+        {
+            using var cmd = Command(sql, ("$f", from), ("$t", to), ("$limit", limit),
+                ("$like", search is null ? null : $"%{search}%"), ("$upper", search?.ToUpperInvariant()), ("$raw", search));
+            using var reader = cmd.ExecuteReader();
+            var result = new List<ConnectionInfo>();
+            while (reader.Read())
+            {
+                result.Add(new ConnectionInfo
+                {
+                    AppKey = reader.GetString(0),
+                    AppName = reader.GetString(1),
+                    AppPath = reader.IsDBNull(2) ? null : reader.GetString(2),
+                    Ip = reader.GetString(3),
+                    Domain = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    Country = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    RemotePort = reader.GetInt32(6),
+                    LocalPort = reader.GetInt32(7),
+                    Protocol = ConnectionTracker.ProtocolName((byte)reader.GetInt32(8)),
+                    In = reader.GetInt64(9),
+                    Out = reader.GetInt64(10),
+                    First = reader.GetInt64(11),
+                    Last = reader.GetInt64(12),
+                    Flag = reader.IsDBNull(13) ? null : reader.GetString(13),
+                });
+            }
+            return result;
+        }
+    }
+
+    /// <summary>Domain (or reverse-DNS name) and country for each host id.</summary>
+    public Dictionary<long, (string? Name, string? Country)> HostLabels(IEnumerable<long> ids)
+    {
+        var result = new Dictionary<long, (string?, string?)>();
+        var list = ids.Distinct().ToList();
+        if (list.Count == 0)
+            return result;
+        lock (_lock)
+        {
+            using var cmd = Command($"SELECT id, COALESCE(domain, name), country FROM hosts WHERE id IN ({string.Join(',', list)})");
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                result[reader.GetInt64(0)] = (reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2));
+        }
+        return result;
     }
 
     /// <summary>Domain name the host was looked up by (from DNS client events).</summary>
@@ -361,7 +483,7 @@ internal sealed class UsageStore : IDisposable
     {
         lock (_lock)
         {
-            using var cmd = Command("SELECT key, name, path, first_seen, blocked FROM apps ORDER BY name COLLATE NOCASE");
+            using var cmd = Command("SELECT key, name, path, first_seen, blocked, mode FROM apps ORDER BY name COLLATE NOCASE");
             using var reader = cmd.ExecuteReader();
             var result = new List<AppInfo>();
             while (reader.Read())
@@ -373,6 +495,7 @@ internal sealed class UsageStore : IDisposable
                     Path = reader.IsDBNull(2) ? null : reader.GetString(2),
                     FirstSeen = reader.GetInt64(3),
                     Blocked = reader.GetInt64(4) != 0,
+                    Mode = reader.GetInt32(5),
                 });
             }
             return result;
@@ -388,11 +511,15 @@ internal sealed class UsageStore : IDisposable
         }
     }
 
-    public void SetBlocked(string key, bool blocked)
+    public void SetBlocked(string key, bool blocked) => SetMode(key, blocked ? AppModes.Block : AppModes.Allow);
+
+    /// <summary>Stores the firewall mode; "blocked" stays as the simple flag older views use.</summary>
+    public void SetMode(string key, int mode)
     {
         lock (_lock)
         {
-            using var cmd = Command("UPDATE apps SET blocked = $b WHERE key = $k", ("$b", blocked ? 1 : 0), ("$k", key));
+            using var cmd = Command("UPDATE apps SET mode = $m, blocked = $b WHERE key = $k",
+                ("$m", mode), ("$b", mode == AppModes.Block ? 1 : 0), ("$k", key));
             cmd.ExecuteNonQuery();
         }
     }
@@ -455,6 +582,11 @@ internal sealed class UsageStore : IDisposable
                     case "alertSystemChanges": settings.AlertSystemChanges = value == "1"; break;
                     case "dailyLimitMb" when long.TryParse(value, out var daily): settings.DailyLimitMb = daily; break;
                     case "monthlyLimitMb" when long.TryParse(value, out var monthly): settings.MonthlyLimitMb = monthly; break;
+                    case "alertDnsBypass": settings.AlertDnsBypass = value == "1"; break;
+                    case "blockAds": settings.BlockAds = value == "1"; break;
+                    case "blockMalware": settings.BlockMalware = value == "1"; break;
+                    case "blockedDomains": settings.BlockedDomains = SplitList(value); break;
+                    case "blockedCountries": settings.BlockedCountries = SplitList(value); break;
                 }
             }
         }
@@ -469,22 +601,28 @@ internal sealed class UsageStore : IDisposable
             using var cmd = Command(
                 "INSERT INTO settings(key, value) VALUES('alertOnNewApp', $a), ('retentionDays', $r), ('askToConnect', $ask), " +
                 "('alertIdleUpload', $idle), ('alertUnusualTraffic', $unusual), ('alertSystemChanges', $sys), " +
-                "('dailyLimitMb', $day), ('monthlyLimitMb', $month) " +
+                "('dailyLimitMb', $day), ('monthlyLimitMb', $month), ('alertDnsBypass', $dns), ('blockAds', $ads), " +
+                "('blockMalware', $malware), ('blockedDomains', $domains), ('blockedCountries', $countries) " +
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 ("$a", Bit(settings.AlertOnNewApp)), ("$r", settings.RetentionDays.ToString()), ("$ask", Bit(settings.AskToConnect)),
                 ("$idle", Bit(settings.AlertIdleUpload)), ("$unusual", Bit(settings.AlertUnusualTraffic)),
                 ("$sys", Bit(settings.AlertSystemChanges)), ("$day", settings.DailyLimitMb.ToString()),
-                ("$month", settings.MonthlyLimitMb.ToString()));
+                ("$month", settings.MonthlyLimitMb.ToString()), ("$dns", Bit(settings.AlertDnsBypass)),
+                ("$ads", Bit(settings.BlockAds)), ("$malware", Bit(settings.BlockMalware)),
+                ("$domains", string.Join('\n', settings.BlockedDomains)), ("$countries", string.Join('\n', settings.BlockedCountries)));
             cmd.ExecuteNonQuery();
         }
     }
+
+    private static List<string> SplitList(string value) =>
+        [.. value.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
 
     public void Prune(long olderThanUnix)
     {
         lock (_lock)
         {
             using var cmd = Command(
-                "DELETE FROM usage WHERE minute < $m; DELETE FROM alerts WHERE time < $t;",
+                "DELETE FROM usage WHERE minute < $m; DELETE FROM alerts WHERE time < $t; DELETE FROM connections WHERE last_seen < $t;",
                 ("$m", olderThanUnix / 60), ("$t", olderThanUnix));
             cmd.ExecuteNonQuery();
         }

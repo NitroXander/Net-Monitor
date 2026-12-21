@@ -44,6 +44,7 @@
                     <CheckBox x:Name="AlertIdleUpload" Content="Alert me when an app uploads a lot while I'm away from the PC" Margin="0,8,0,0" Click="ServiceSetting_Changed" />
                     <CheckBox x:Name="AlertUnusual" Content="Alert me when an app uses far more data than it usually does" Margin="0,8,0,0" Click="ServiceSetting_Changed" />
                     <CheckBox x:Name="AlertSystemChanges" Content="Alert me when programs are added to startup or the hosts file changes" Margin="0,8,0,0" Click="ServiceSetting_Changed" />
+                    <CheckBox x:Name="AlertDnsBypass" Content="Alert me when an app uses encrypted DNS that bypasses Windows (and the block lists)" Margin="0,8,0,0" Click="ServiceSetting_Changed" />
                     <Button Content="Show test notification" HorizontalAlignment="Left" Margin="0,12,0,0" Click="TestNotification_Click" />
                 </StackPanel>
             </Border>
@@ -54,6 +55,55 @@
                     <CheckBox x:Name="AskToConnect" Content="Ask to connect: block new apps until I allow them" Click="ServiceSetting_Changed" />
                     <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="22,2,0,0"
                                Text="A new app is blocked in Windows Firewall the moment it first uses the network, and a notification lets you allow it. Its very first connection may already have gone through. Windows components are never blocked automatically." />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="Blocking" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <CheckBox x:Name="BlockAds" Content="Block ads and trackers (StevenBlack hosts list)" Click="ServiceSetting_Changed" />
+                    <CheckBox x:Name="BlockMalware" Content="Block malware and phishing domains (URLhaus list)" Margin="0,8,0,0" Click="ServiceSetting_Changed" />
+                    <TextBlock Text="Your blocked domains, one per line" Margin="0,12,0,6" />
+                    <TextBox x:Name="BlockedDomainsBox" AcceptsReturn="True" Height="96" VerticalScrollBarVisibility="Auto"
+                             TextWrapping="NoWrap" FontFamily="Consolas" />
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <Button x:Name="SaveDomainsButton" Content="Save domains" Click="SaveDomains_Click" />
+                        <TextBlock x:Name="BlockStatus" VerticalAlignment="Center" Margin="12,0,0,0" Style="{StaticResource SubText}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                               Text="Blocked names are written to a NetMonitor section of the Windows hosts file, so they don't resolve for any app that uses Windows DNS. Each entry blocks that exact name, not its subdomains. Apps with their own encrypted DNS (some browsers) are not covered. Lists are downloaded from GitHub and abuse.ch and refreshed weekly." />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="Country blocking" FontWeight="SemiBold" Margin="0,0,0,10" />
+                    <StackPanel Orientation="Horizontal">
+                        <ComboBox x:Name="CountryPicker" Width="240" MaxDropDownHeight="320" />
+                        <Button x:Name="AddCountryButton" Content="Block country" Margin="8,0,0,0" Click="AddCountry_Click" />
+                    </StackPanel>
+                    <ItemsControl x:Name="BlockedCountriesList" Margin="0,10,0,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                        CornerRadius="12" Padding="10,3,4,3" Margin="0,0,6,6">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                        <Button Content="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="9" Padding="5,3" Margin="6,0,0,0"
+                                                ToolTip="Unblock" Tag="{Binding Code}" Click="RemoveCountry_Click" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="CountryStatus" Style="{StaticResource SubText}" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,6,0,0"
+                               Text="Blocks all traffic to and from the country for every app, with Windows Firewall rules built from the offline GeoIP database. Large countries need many rules and can take a minute to apply. Sites served from a CDN in another country are not affected." />
                 </StackPanel>
             </Border>
 

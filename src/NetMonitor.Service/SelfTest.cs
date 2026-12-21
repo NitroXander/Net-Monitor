@@ -15,13 +15,17 @@ internal static class SelfTest
         var results = new List<(string Step, bool Ok)>();
         try
         {
-            results.Add(("initially not blocked", !FirewallManager.IsBlocked(exe)));
+            results.Add(("initially not blocked", !FirewallManager.HasRules(exe)));
             FirewallManager.SetBlocked(exe, true);
-            results.Add(("blocked after SetBlocked(true)", FirewallManager.IsBlocked(exe)));
+            results.Add(("blocked after SetBlocked(true)", FirewallManager.HasRules(exe)));
             FirewallManager.SetBlocked(exe, true);
-            results.Add(("blocking twice is idempotent", FirewallManager.IsBlocked(exe)));
+            results.Add(("blocking twice is idempotent", FirewallManager.HasRules(exe)));
+            FirewallManager.SetMode(exe, Core.AppModes.LocalOnly);
+            results.Add(("local network only creates rules", FirewallManager.HasRules(exe)));
+            FirewallManager.SetMode(exe, Core.AppModes.BlockInbound);
+            results.Add(("inbound-only block creates a rule", FirewallManager.HasRules(exe)));
             FirewallManager.SetBlocked(exe, false);
-            results.Add(("unblocked after SetBlocked(false)", !FirewallManager.IsBlocked(exe)));
+            results.Add(("unblocked after SetBlocked(false)", !FirewallManager.HasRules(exe)));
         }
         catch (Exception ex)
         {

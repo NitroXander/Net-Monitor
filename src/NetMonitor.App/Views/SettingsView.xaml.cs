@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Win32;
+using NetMonitor.App.Controls;
 using NetMonitor.App.Infrastructure;
 using NetMonitor.Core;
 
@@ -15,10 +17,20 @@ public partial class SettingsView : UserControl, IPage
 
     private ServiceSettings? _settings;
     private bool _loading;
+    private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+
+    public sealed record CountryItem(string Code, string Name);
 
     public SettingsView()
     {
         InitializeComponent();
+        _statusTimer.Tick += async (_, _) => await RefreshProtectionAsync();
+        CountryPicker.ItemsSource = WorldData.Countries
+            .Where(c => c.Key.Length == 2)
+            .Select(c => new CountryItem(c.Key, c.Value.Name))
+            .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        CountryPicker.DisplayMemberPath = nameof(CountryItem.Name);
         foreach (var button in ThemeButtons.Children.OfType<RadioButton>())
             button.IsChecked = (string)button.Tag == ThemeManager.Selected.ToString();
         ShowLocation.IsChecked = HomeLocation.Enabled;
@@ -39,7 +51,12 @@ public partial class SettingsView : UserControl, IPage
             var response = await App.Service.SendAsync(new Request { Op = Ops.GetSettings });
             _settings = response.Settings;
             var connected = _settings is not null;
-            foreach (var control in new Control[] { AlertNewApp, AlertIdleUpload, AlertUnusual, AlertSystemChanges, AskToConnect, Retention, DailyLimit, MonthlyLimit, SaveLimits })
+            foreach (var control in new Control[]
+                     {
+                         AlertNewApp, AlertIdleUpload, AlertUnusual, AlertSystemChanges, AlertDnsBypass, AskToConnect, Retention,
+                         DailyLimit, MonthlyLimit, SaveLimits, BlockAds, BlockMalware, BlockedDomainsBox, SaveDomainsButton,
+                         CountryPicker, AddCountryButton,
+                     })
                 control.IsEnabled = connected;
             ServiceStatus.Text = connected
                 ? "The NetMonitor service is running and recording network usage."
@@ -52,6 +69,11 @@ public partial class SettingsView : UserControl, IPage
             AlertUnusual.IsChecked = _settings.AlertUnusualTraffic;
             AlertSystemChanges.IsChecked = _settings.AlertSystemChanges;
             AskToConnect.IsChecked = _settings.AskToConnect;
+            AlertDnsBypass.IsChecked = _settings.AlertDnsBypass;
+            BlockAds.IsChecked = _settings.BlockAds;
+            BlockMalware.IsChecked = _settings.BlockMalware;
+            BlockedDomainsBox.Text = string.Join(Environment.NewLine, _settings.BlockedDomains);
+            ShowCountries();
             Retention.SelectedItem = Retention.Items.Cast<ComboBoxItem>()
                 .OrderBy(i => Math.Abs(int.Parse((string)i.Tag) - _settings.RetentionDays))
                 .First();
@@ -59,11 +81,75 @@ public partial class SettingsView : UserControl, IPage
             MonthlyLimit.Text = FormatGb(_settings.MonthlyLimitMb);
             LimitStatus.Text = "";
             await RefreshDataUsageAsync();
+            await RefreshProtectionAsync();
+            _statusTimer.Start();
         }
         finally
         {
             _loading = false;
         }
+    }
+
+    private void ShowCountries()
+    {
+        if (_settings is null)
+            return;
+        BlockedCountriesList.ItemsSource = _settings.BlockedCountries
+            .Select(code => new CountryItem(code, WorldData.CountryName(code)))
+            .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
+
+    private async Task RefreshProtectionAsync()
+    {
+        var status = (await App.Service.SendAsync(new Request { Op = Ops.Protection })).Protection;
+        if (status is null || _settings is null)
+        {
+            BlockStatus.Text = CountryStatus.Text = "";
+            return;
+        }
+
+        var listsOn = _settings.BlockAds || _settings.BlockMalware || _settings.BlockedDomains.Count > 0;
+        BlockStatus.Text = status.ListsBusy ? "Updating block list…"
+            : status.ListsError is { } listsError ? listsError
+            : listsOn && status.ListsUpdatedAt > 0 ? $"{status.BlockedDomains:N0} domains blocked."
+            : "";
+
+        CountryStatus.Text = status.CountriesBusy ? "Applying country rules…"
+            : status.CountriesError is { } countryError ? countryError
+            : _settings.BlockedCountries.Count > 0 ? $"{status.CountryRanges:N0} address ranges blocked."
+            : "";
+        CountryStatus.Margin = CountryStatus.Text.Length > 0 ? new Thickness(0, 0, 0, 4) : new Thickness(0);
+    }
+
+    private async void SaveDomains_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settings is null)
+            return;
+        _settings.BlockedDomains = [.. BlockedDomainsBox.Text.Split(['\r', '\n', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+        await SaveServiceSettingsAsync();
+        BlockedDomainsBox.Text = string.Join(Environment.NewLine, _settings.BlockedDomains);
+        await RefreshProtectionAsync();
+    }
+
+    private async void AddCountry_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settings is null || CountryPicker.SelectedItem is not CountryItem country || _settings.BlockedCountries.Contains(country.Code))
+            return;
+        _settings.BlockedCountries.Add(country.Code);
+        await SaveServiceSettingsAsync();
+        ShowCountries();
+        await RefreshProtectionAsync();
+    }
+
+    private async void RemoveCountry_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settings is null || sender is not Button { Tag: string code })
+            return;
+        _settings.BlockedCountries.Remove(code);
+        await SaveServiceSettingsAsync();
+        ShowCountries();
+        await RefreshProtectionAsync();
     }
 
     private static string FormatGb(long megabytes) =>
@@ -109,9 +195,7 @@ public partial class SettingsView : UserControl, IPage
         await RefreshDataUsageAsync();
     }
 
-    public void Deactivate()
-    {
-    }
+    public void Deactivate() => _statusTimer.Stop();
 
     private async Task SaveServiceSettingsAsync()
     {
@@ -122,9 +206,14 @@ public partial class SettingsView : UserControl, IPage
         _settings.AlertUnusualTraffic = AlertUnusual.IsChecked == true;
         _settings.AlertSystemChanges = AlertSystemChanges.IsChecked == true;
         _settings.AskToConnect = AskToConnect.IsChecked == true;
+        _settings.AlertDnsBypass = AlertDnsBypass.IsChecked == true;
+        _settings.BlockAds = BlockAds.IsChecked == true;
+        _settings.BlockMalware = BlockMalware.IsChecked == true;
         if (Retention.SelectedItem is ComboBoxItem { Tag: string days })
             _settings.RetentionDays = int.Parse(days);
-        await App.Service.SendAsync(new Request { Op = Ops.SetSettings, Settings = _settings });
+        var response = await App.Service.SendAsync(new Request { Op = Ops.SetSettings, Settings = _settings });
+        if (response.Settings is { } saved)
+            _settings = saved;
     }
 
     private void ServiceSetting_Changed(object sender, RoutedEventArgs e) => _ = SaveServiceSettingsAsync();

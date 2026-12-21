@@ -3,8 +3,11 @@ using System.Runtime.InteropServices;
 
 namespace NetMonitor.Service.Capture;
 
-/// <summary>Remote address stored as two 64-bit halves (IPv4 as IPv4-mapped IPv6) to avoid allocations on the hot path.</summary>
-internal readonly record struct FlowKey(int Pid, ulong AddrHi, ulong AddrLo)
+/// <summary>
+/// Remote address stored as two 64-bit halves (IPv4 as IPv4-mapped IPv6) to avoid allocations on the hot path.
+/// Ports are in host byte order; <see cref="Protocol"/> is 6 (TCP) or 17 (UDP).
+/// </summary>
+internal readonly record struct FlowKey(int Pid, ulong AddrHi, ulong AddrLo, ushort RemotePort, ushort LocalPort, byte Protocol)
 {
     public (ulong, ulong) Address => (AddrHi, AddrLo);
 }
@@ -21,14 +24,14 @@ internal sealed unsafe class TrafficAggregator
     private readonly Lock _lock = new();
     private Dictionary<FlowKey, Counter> _current = new(256);
 
-    public void AddV4(int pid, uint address, uint size, bool receive)
+    public void AddV4(int pid, uint address, ushort remotePort, ushort localPort, byte protocol, uint size, bool receive)
     {
         if (address == 0 || (address & 0xFF) == 127)
             return;
-        Add(new FlowKey(pid, 0, ((ulong)address << 32) | 0xFFFF0000UL), size, receive);
+        Add(new FlowKey(pid, 0, ((ulong)address << 32) | 0xFFFF0000UL, remotePort, localPort, protocol), size, receive);
     }
 
-    public void AddV6(int pid, byte* address, uint size, bool receive)
+    public void AddV6(int pid, byte* address, ushort remotePort, ushort localPort, byte protocol, uint size, bool receive)
     {
         var hi = *(ulong*)address;
         var lo = *(ulong*)(address + 8);
@@ -39,7 +42,7 @@ internal sealed unsafe class TrafficAggregator
             if ((lo & 0xFFFFFFFFUL) == 0xFFFF0000UL && ((lo >> 32) & 0xFF) == 127)
                 return;
         }
-        Add(new FlowKey(pid, hi, lo), size, receive);
+        Add(new FlowKey(pid, hi, lo, remotePort, localPort, protocol), size, receive);
     }
 
     private void Add(FlowKey key, uint size, bool receive)

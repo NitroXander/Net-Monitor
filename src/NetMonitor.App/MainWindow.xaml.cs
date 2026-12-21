@@ -22,6 +22,7 @@ public partial class MainWindow : Window
         {
             [NavGraph] = () => new GraphView(),
             [NavFirewall] = () => new FirewallView(),
+            [NavConnections] = () => new ConnectionsView(),
             [NavUsage] = () => new UsageView(),
             [NavThings] = () => new ThingsView(),
             [NavAlerts] = () => new AlertsView(),

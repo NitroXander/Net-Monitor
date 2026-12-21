@@ -46,6 +46,7 @@ internal sealed class GeoIpDatabase : IDisposable
     /// <summary>Returns an ISO country code, <see cref="LocalNetwork"/> for private addresses, "" when unknown, or null when no database is installed.</summary>
     public string? Lookup(IPAddress address)
     {
+        address = UnwrapNat64(address);
         if (IsPrivate(address))
             return LocalNetwork;
 
@@ -60,6 +61,30 @@ internal sealed class GeoIpDatabase : IDisposable
                 return "";
             var end = (byte[])reader.GetValue(1);
             return end.AsSpan().SequenceCompareTo(key) >= 0 ? reader.GetString(0) : "";
+        }
+    }
+
+    /// <summary>Address ranges ("start-end") assigned to a country, or null when no database is installed.</summary>
+    public List<string>? Ranges(string country)
+    {
+        lock (_lock)
+        {
+            if (_db is null)
+                return null;
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = "SELECT start, end FROM ranges WHERE cc = $c ORDER BY start";
+            cmd.Parameters.AddWithValue("$c", country);
+            using var reader = cmd.ExecuteReader();
+            var result = new List<string>();
+            while (reader.Read())
+                result.Add($"{ToAddress((byte[])reader.GetValue(0))}-{ToAddress((byte[])reader.GetValue(1))}");
+            return result;
+        }
+
+        static IPAddress ToAddress(byte[] key)
+        {
+            var address = new IPAddress(key);
+            return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
         }
     }
 
@@ -175,6 +200,18 @@ internal sealed class GeoIpDatabase : IDisposable
         _db?.Dispose();
         _lookup = null;
         _db = null;
+    }
+
+    /// <summary>NAT64 (64:ff9b::/96, used by IPv6-only mobile and fibre networks) carries an IPv4 address in its last 4 bytes.</summary>
+    private static IPAddress UnwrapNat64(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetworkV6)
+            return address;
+        Span<byte> b = stackalloc byte[16];
+        address.TryWriteBytes(b, out _);
+        return b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4..12].IndexOfAnyExcept((byte)0) < 0
+            ? new IPAddress(b[12..])
+            : address;
     }
 
     private static byte[] Key(IPAddress address) =>

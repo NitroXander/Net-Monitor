@@ -29,6 +29,8 @@ internal sealed class MonitorEngine : IDisposable
     private readonly Lock _ringLock = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly long _learningUntil;
+    private readonly ConnectionTracker _connections = new();
+    private long _lastExpire;
 
     private KernelNetworkTrace? _trace;
     private DnsClientTrace? _dns;
@@ -69,6 +71,49 @@ internal sealed class MonitorEngine : IDisposable
         _hostIdsByIp = store.LoadHostIds();
         Settings = store.LoadSettings();
         _learningUntil = store.IsNew ? StartedAt + LearningPeriodSeconds : 0;
+        _connections.DnsBypass += OnDnsBypass;
+    }
+
+    /// <summary>
+    /// Alerts once per app for encrypted DNS. Plain DNS sent by an app itself (Chromium and Electron apps do this)
+    /// is only flagged in the connection list: such apps usually still honour the hosts file.
+    /// </summary>
+    private void OnDnsBypass(TrackedConnection connection)
+    {
+        if (!Settings.AlertDnsBypass || connection.Flag == ConnectionTracker.OwnDnsFlag || connection.App.Path is not { } path)
+            return;
+        var state = "doh." + connection.App.Key;
+        if (_store.GetState(state) is not null)
+            return;
+        _store.SetState(state, DateTime.Now.ToString("yyyy-MM-dd"));
+        _store.AddAlert(AlertKinds.DnsBypass, $"{connection.App.Name} uses encrypted DNS",
+            $"It resolves names through {connection.Ip} ({connection.Flag}) instead of Windows, so domain block lists don't apply to it " +
+            $"and its connections may show as IP addresses. Turn off secure DNS in the app to change this. {path}",
+            connection.App.Key);
+    }
+
+    /// <summary>Open connections (traffic within the last <see cref="ConnectionTracker.IdleSeconds"/>) with domain and country.</summary>
+    public List<ConnectionInfo> GetConnections()
+    {
+        var now = ByteFormat.UnixNow();
+        var snapshot = _connections.Snapshot();
+        var labels = _store.HostLabels(snapshot.Select(c => c.HostId));
+        var result = new List<ConnectionInfo>(snapshot.Count);
+        foreach (var c in snapshot)
+        {
+            var info = ConnectionTracker.ToInfo(c, now - c.Last <= 10);
+            if (labels.TryGetValue(c.HostId, out var label))
+            {
+                info.Domain = _dns?.DomainOf(c.Ip) ?? label.Name;
+                info.Country = label.Country;
+            }
+            else
+            {
+                info.Domain = _dns?.DomainOf(c.Ip);
+            }
+            result.Add(info);
+        }
+        return result;
     }
 
     public void Start(bool capture = true)
@@ -174,6 +219,7 @@ internal sealed class MonitorEngine : IDisposable
             ref var pending = ref CollectionsMarshal.GetValueRefOrAddDefault(_pending, (appId, hostId), out _);
             pending.In += counter.In;
             pending.Out += counter.Out;
+            _connections.Add(app, appId, hostId, flow, counter, now);
 
             ref var traffic = ref CollectionsMarshal.GetValueRefOrAddDefault(_tickApps, app.Key, out var exists);
             if (!exists)
@@ -210,6 +256,12 @@ internal sealed class MonitorEngine : IDisposable
         {
             _lastPrune = now;
             _store.Prune(now - Math.Max(1, Settings.RetentionDays) * 86400L);
+        }
+
+        if (now - _lastExpire >= 10)
+        {
+            _lastExpire = now;
+            _store.WriteConnections(_connections.Expire(now));
         }
 
         ApplyDnsUpdates();
@@ -441,6 +493,7 @@ internal sealed class MonitorEngine : IDisposable
         try
         {
             Flush();
+            _store.WriteConnections(_connections.Expire(ByteFormat.UnixNow(), all: true));
         }
         catch (Exception ex)
         {

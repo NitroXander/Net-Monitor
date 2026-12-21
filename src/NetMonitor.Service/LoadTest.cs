@@ -52,7 +52,7 @@ internal static class LoadTest
                         pid = pids[app];
                         host = (app * 67 + rng.Next(100)) % hosts.Length;
                     }
-                    aggregator.AddV4(pid, hosts[host], 1400, (sent & 1) == 0);
+                    aggregator.AddV4(pid, hosts[host], 443, (ushort)(50000 + host % 1000), 6, 1400, (sent & 1) == 0);
                     sent++;
                 }
                 Thread.Sleep(1);

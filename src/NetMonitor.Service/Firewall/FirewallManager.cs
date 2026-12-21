@@ -21,7 +21,21 @@ internal static partial class FirewallManager
     private static readonly Guid NetFwRuleClsid = new("2C5BC43E-3369-4C33-AB0C-BE9469677AF4");
     private static readonly StrategyBasedComWrappers ComWrappers = new();
 
-    public static void SetBlocked(string programPath, bool blocked)
+    private const string CountryPrefix = "NetMonitor Country";
+    private const int RangesPerRule = 1000;
+
+    /// <summary>
+    /// Public (internet) address space: everything except private, link-local, loopback and multicast ranges.
+    /// Blocking these leaves an app able to reach only the local network.
+    /// </summary>
+    private const string InternetAddresses =
+        "1.0.0.0-9.255.255.255,11.0.0.0-126.255.255.255,128.0.0.0-169.253.255.255,169.255.0.0-172.15.255.255," +
+        "172.32.0.0-192.167.255.255,192.169.0.0-223.255.255.255,2000::-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff";
+
+    public static void SetBlocked(string programPath, bool blocked) =>
+        SetMode(programPath, blocked ? Core.AppModes.Block : Core.AppModes.Allow);
+
+    public static void SetMode(string programPath, int mode)
     {
         if (!File.Exists(programPath))
             throw new FileNotFoundException("Application not found", programPath);
@@ -31,19 +45,67 @@ internal static partial class FirewallManager
         var inName = InRuleName(programPath);
         RemoveAll(rules, outName);
         RemoveAll(rules, inName);
-        if (!blocked)
-            return;
-
-        rules.Add(NewRule(outName, programPath, NET_FW_RULE_DIR_OUT));
-        rules.Add(NewRule(inName, programPath, NET_FW_RULE_DIR_IN));
+        switch (mode)
+        {
+            case Core.AppModes.Block:
+                rules.Add(NewRule(outName, programPath, NET_FW_RULE_DIR_OUT));
+                rules.Add(NewRule(inName, programPath, NET_FW_RULE_DIR_IN));
+                break;
+            case Core.AppModes.BlockInbound:
+                rules.Add(NewRule(inName, programPath, NET_FW_RULE_DIR_IN));
+                break;
+            case Core.AppModes.LocalOnly:
+                rules.Add(NewRule(outName, programPath, NET_FW_RULE_DIR_OUT, InternetAddresses));
+                rules.Add(NewRule(inName, programPath, NET_FW_RULE_DIR_IN, InternetAddresses));
+                break;
+        }
     }
 
-    /// <summary>True when NetMonitor's outbound block rule for the program exists in Windows Firewall.</summary>
-    public static bool IsBlocked(string programPath)
+    /// <summary>True when any NetMonitor rule for the program exists in Windows Firewall.</summary>
+    public static bool HasRules(string programPath)
+    {
+        var rules = GetRules();
+        return Exists(rules, OutRuleName(programPath)) || Exists(rules, InRuleName(programPath));
+    }
+
+    /// <summary>
+    /// Replaces the block rules for a country (all apps, both directions) with rules covering
+    /// <paramref name="ranges"/>, split into several rules because one rule holds a limited number of addresses.
+    /// An empty list just removes the rules.
+    /// </summary>
+    public static void SetCountryRules(string country, IReadOnlyList<string> ranges)
+    {
+        var rules = GetRules();
+        RemoveCountryRules(rules, country);
+        for (var i = 0; i * RangesPerRule < ranges.Count; i++)
+        {
+            var addresses = string.Join(',', ranges.Skip(i * RangesPerRule).Take(RangesPerRule));
+            rules.Add(NewRule(CountryRuleName(country, "out", i + 1), null, NET_FW_RULE_DIR_OUT, addresses));
+            rules.Add(NewRule(CountryRuleName(country, "in", i + 1), null, NET_FW_RULE_DIR_IN, addresses));
+        }
+    }
+
+    public static bool HasCountryRules(string country) => Exists(GetRules(), CountryRuleName(country, "out", 1));
+
+    private static void RemoveCountryRules(INetFwRules rules, string country)
+    {
+        for (var i = 1; i < 10_000; i++)
+        {
+            var outName = CountryRuleName(country, "out", i);
+            if (!Exists(rules, outName))
+                return;
+            RemoveAll(rules, outName);
+            RemoveAll(rules, CountryRuleName(country, "in", i));
+        }
+    }
+
+    private static string CountryRuleName(string country, string direction, int part) => $"{CountryPrefix} {country} ({direction}) {part}";
+
+    private static bool Exists(INetFwRules rules, string name)
     {
         try
         {
-            GetRules().Item(OutRuleName(programPath));
+            rules.Item(name);
             return true;
         }
         catch (Exception ex) when (ex is FileNotFoundException or COMException)
@@ -62,12 +124,15 @@ internal static partial class FirewallManager
 
     private static string InRuleName(string programPath) => $"{RulePrefix} (in) - {programPath}";
 
-    private static INetFwRule NewRule(string name, string programPath, int direction)
+    private static INetFwRule NewRule(string name, string? programPath, int direction, string? remoteAddresses = null)
     {
         var rule = Create<INetFwRule>(NetFwRuleClsid, typeof(INetFwRule).GUID);
         rule.put_Name(name);
         rule.put_Description("Created by NetMonitor");
-        rule.put_ApplicationName(programPath);
+        if (programPath is not null)
+            rule.put_ApplicationName(programPath);
+        if (remoteAddresses is not null)
+            rule.put_RemoteAddresses(remoteAddresses);
         rule.put_Direction(direction);
         rule.put_Action(NET_FW_ACTION_BLOCK);
         rule.put_Profiles(NET_FW_PROFILE2_ALL);
@@ -173,7 +238,7 @@ internal partial interface INetFwRule
     void get_LocalAddresses();
     void put_LocalAddresses();
     void get_RemoteAddresses();
-    void put_RemoteAddresses();
+    void put_RemoteAddresses([MarshalAs(UnmanagedType.BStr)] string value);
     void get_IcmpTypesAndCodes();
     void put_IcmpTypesAndCodes();
     void get_Direction();

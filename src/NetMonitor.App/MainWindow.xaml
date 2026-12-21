@@ -19,9 +19,9 @@
         <!-- Title bar + navigation -->
         <Grid Background="{DynamicResource TitleBarBrush}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="220" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="220" />
+                <ColumnDefinition Width="*" MinWidth="150" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" MinWidth="80" />
             </Grid.ColumnDefinitions>
 
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
@@ -33,6 +33,8 @@
                 <RadioButton x:Name="NavGraph" Style="{StaticResource NavButton}" Tag="&#xE9D2;" Content="Graph"
                              WindowChrome.IsHitTestVisibleInChrome="True" Checked="Nav_Checked" />
                 <RadioButton x:Name="NavFirewall" Style="{StaticResource NavButton}" Tag="&#xEA18;" Content="Firewall"
+                             WindowChrome.IsHitTestVisibleInChrome="True" Checked="Nav_Checked" />
+                <RadioButton x:Name="NavConnections" Style="{StaticResource NavButton}" Tag="&#xE774;" Content="Connections"
                              WindowChrome.IsHitTestVisibleInChrome="True" Checked="Nav_Checked" />
                 <RadioButton x:Name="NavUsage" Style="{StaticResource NavButton}" Tag="&#xE9D9;" Content="Usage"
                              WindowChrome.IsHitTestVisibleInChrome="True" Checked="Nav_Checked" />

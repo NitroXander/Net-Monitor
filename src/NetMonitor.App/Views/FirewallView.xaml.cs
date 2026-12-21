@@ -11,7 +11,7 @@ public sealed class FirewallRowVm : ObservableObject
     private long _inRate;
     private long _outRate;
     private long _recent;
-    private bool _blocked;
+    private int _mode;
     private bool _busy;
 
     public FirewallRowVm(AppInfo app)
@@ -19,7 +19,7 @@ public sealed class FirewallRowVm : ObservableObject
         Key = app.Key;
         Name = app.Name;
         Path = app.Path;
-        _blocked = app.Blocked;
+        _mode = app.Mode;
     }
 
     public string Key { get; }
@@ -29,7 +29,7 @@ public sealed class FirewallRowVm : ObservableObject
     public long InRate { get => _inRate; set { if (Set(ref _inRate, value)) Raise(nameof(InRateText)); } }
     public long OutRate { get => _outRate; set { if (Set(ref _outRate, value)) Raise(nameof(OutRateText)); } }
     public long Recent { get => _recent; set { if (Set(ref _recent, value)) Raise(nameof(RecentText)); } }
-    public bool Blocked { get => _blocked; set => Set(ref _blocked, value); }
+    public int Mode { get => _mode; set => Set(ref _mode, value); }
     public bool Busy { get => _busy; set { if (Set(ref _busy, value)) Raise(nameof(CanBlock)); } }
 
     public bool CanBlock => Path is not null && !_busy;
@@ -101,8 +101,10 @@ public partial class FirewallView : UserControl, IPage
     {
         foreach (var app in App.Live.Apps.Values)
         {
-            if (!_rows.ContainsKey(app.Key))
+            if (!_rows.TryGetValue(app.Key, out var existing))
                 _rows[app.Key] = new FirewallRowVm(app);
+            else if (!existing.Busy)
+                existing.Mode = app.Mode;
         }
         UpdateRates();
 
@@ -150,24 +152,28 @@ public partial class FirewallView : UserControl, IPage
         }
     }
 
-    private async void Toggle_Click(object sender, RoutedEventArgs e)
+    private async void Mode_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not FirewallRowVm row)
+        if (sender is not ComboBox { DataContext: FirewallRowVm row } combo || combo.SelectedIndex < 0 || combo.SelectedIndex == row.Mode || row.Busy)
             return;
 
-        var block = !row.Blocked;
+        var mode = combo.SelectedIndex;
         row.Busy = true;
         try
         {
-            var response = await App.Service.SendAsync(new Request { Op = Ops.SetBlocked, AppKey = row.Key, Flag = block });
+            var response = await App.Service.SendAsync(new Request { Op = Ops.SetAppMode, AppKey = row.Key, Mode = mode });
             if (!response.Ok)
             {
+                combo.SelectedIndex = row.Mode;
                 MessageBox.Show(Window.GetWindow(this)!, response.Error, "NetMonitor", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            row.Blocked = block;
+            row.Mode = mode;
             if (App.Live.GetApp(row.Key) is { } info)
-                info.Blocked = block;
+            {
+                info.Mode = mode;
+                info.Blocked = mode == AppModes.Block;
+            }
         }
         finally
         {

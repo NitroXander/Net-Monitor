@@ -25,6 +25,19 @@ public static class Ops
     public const string Map = "map";
     public const string AppStarts = "appStarts";
     public const string DataUsage = "dataUsage";
+    public const string Connections = "connections";
+    public const string ConnectionHistory = "connectionHistory";
+    public const string SetAppMode = "setAppMode";
+    public const string Protection = "protection";
+}
+
+/// <summary>Firewall treatment of one app (<see cref="AppInfo.Mode"/>).</summary>
+public static class AppModes
+{
+    public const int Allow = 0;
+    public const int Block = 1;
+    public const int BlockInbound = 2;
+    public const int LocalOnly = 3;
 }
 
 public sealed class Request
@@ -37,6 +50,9 @@ public sealed class Request
     public string? AppKey { get; set; }
     public string? Path { get; set; }
     public bool Flag { get; set; }
+    public int Mode { get; set; }
+    /// <summary>Search text for <see cref="Ops.ConnectionHistory"/>.</summary>
+    public string? Text { get; set; }
     public ServiceSettings? Settings { get; set; }
     /// <summary>Sent with every request: seconds since the user last touched mouse or keyboard (-1 = unknown).</summary>
     public int IdleSeconds { get; set; } = -1;
@@ -57,6 +73,8 @@ public sealed class Response
     public List<MapRow>? Map { get; set; }
     public List<AppStart>? Starts { get; set; }
     public DataUsageInfo? DataUsage { get; set; }
+    public List<ConnectionInfo>? Connections { get; set; }
+    public ProtectionStatus? Protection { get; set; }
 
     public static Response Fail(string error) => new() { Ok = false, Error = error };
 }
@@ -92,6 +110,40 @@ public sealed class AppInfo
     public string? Path { get; set; }
     public long FirstSeen { get; set; }
     public bool Blocked { get; set; }
+    public int Mode { get; set; }
+}
+
+/// <summary>One connection: an app talking to one remote address and port (TCP) or remote port (UDP).</summary>
+public sealed class ConnectionInfo
+{
+    public string AppKey { get; set; } = "";
+    public string AppName { get; set; } = "";
+    public string? AppPath { get; set; }
+    public string Ip { get; set; } = "";
+    public string? Domain { get; set; }
+    public string? Country { get; set; }
+    public int RemotePort { get; set; }
+    public int LocalPort { get; set; }
+    public string Protocol { get; set; } = "";
+    public long In { get; set; }
+    public long Out { get; set; }
+    public long First { get; set; }
+    public long Last { get; set; }
+    public bool Active { get; set; }
+    /// <summary>Set when the connection looks like DNS that bypasses Windows (for example "Encrypted DNS").</summary>
+    public string? Flag { get; set; }
+}
+
+/// <summary>State of the block lists and country rules, shown in Settings.</summary>
+public sealed class ProtectionStatus
+{
+    public int BlockedDomains { get; set; }
+    public long ListsUpdatedAt { get; set; }
+    public bool ListsBusy { get; set; }
+    public string? ListsError { get; set; }
+    public bool CountriesBusy { get; set; }
+    public int CountryRanges { get; set; }
+    public string? CountriesError { get; set; }
 }
 
 public sealed class AppTraffic
@@ -165,6 +217,13 @@ public sealed class ServiceSettings
     /// <summary>Data caps in megabytes; 0 = no limit.</summary>
     public long DailyLimitMb { get; set; }
     public long MonthlyLimitMb { get; set; }
+    public bool AlertDnsBypass { get; set; } = true;
+    /// <summary>Block lists written to the hosts file.</summary>
+    public bool BlockAds { get; set; }
+    public bool BlockMalware { get; set; }
+    public List<string> BlockedDomains { get; set; } = [];
+    /// <summary>ISO country codes blocked in Windows Firewall for all apps.</summary>
+    public List<string> BlockedCountries { get; set; } = [];
 }
 
 /// <summary>Kinds of <see cref="AlertInfo.Kind"/> the UI treats specially.</summary>
@@ -177,6 +236,7 @@ public static class AlertKinds
     public const string DataLimit = "dataLimit";
     public const string Startup = "startup";
     public const string Hosts = "hosts";
+    public const string DnsBypass = "dnsBypass";
 }
 
 /// <summary>Traffic so far in the current day and month (local time), for the data limit display.</summary>

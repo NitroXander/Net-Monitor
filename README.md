@@ -46,11 +46,12 @@ Built to stay small: a native background service plus a tray UI that frees its m
 | Tab | What it does |
 | --- | --- |
 | **Graph** | Live incoming/outgoing traffic chart (5 min, 3 h, 24 h, week) with smooth GlassWire-style curves. App bubbles mark when an app starts using the network. **Apps** mode shows per-app usage; **Map** mode shows which countries your apps talk to, with curved connection lines from your location (from your public IP). Scroll to zoom, drag to pan, double-click to reset. |
-| **Firewall** | Every app that has used the network, with live usage and a one-click **Allow / Blocked** toggle (Windows Firewall rules, inbound and outbound). |
+| **Firewall** | Every app that has used the network, with live usage and a per-app rule: **Allowed**, **Blocked**, **Block incoming**, or **Local network only** (Windows Firewall rules). |
+| **Connections** | Every connection live (app, domain, IP, port, protocol, country, traffic), plus searchable history for the last hour, today, 7 or 30 days. Export to CSV, block the domain or the app from the selected row. |
 | **Usage** | Totals for today, 7 days and 30 days, broken down by app and by remote host (shown by domain name, for example `api.github.com`, when known). |
 | **Things** | Devices on your local network, found with an ARP sweep (catches phones that ignore ping or sleep in Wi-Fi power save), with names where available. Devices seen in the last 15 minutes stay listed. |
 | **Alerts** | History of events: new apps, apps blocked by ask-to-connect, uploads while you're away, unusual traffic, data limits, start-up entries and hosts file changes. |
-| **Settings** | Theme, window transparency, start with Windows, map location, alerts (with a test notification), ask-to-connect, data limits, history retention, service install/uninstall. |
+| **Settings** | Theme, window transparency, start with Windows, map location, alerts (with a test notification), ask-to-connect, block lists, country blocking, data limits, history retention, service install/uninstall. |
 
 Protection and alerts:
 
@@ -60,6 +61,9 @@ Protection and alerts:
 - **Unusual traffic** — an alert when an app uses at least 200 MB in an hour and five times its usual hourly amount over the last 14 days.
 - **Data limits** — daily and monthly caps (in GB) with alerts at 80% and 100%, and current usage shown in Settings.
 - **System changes** — alerts when a program is added to start-up (Run / RunOnce registry keys or Startup folders, all users) or the hosts file changes.
+- **Block lists** — optional ads/trackers ([StevenBlack hosts](https://github.com/StevenBlack/hosts)) and malware ([URLhaus](https://urlhaus.abuse.ch)) lists plus your own domains, written to a NetMonitor section of the hosts file so they apply to every app that uses Windows DNS. Refreshed weekly.
+- **Country blocking** — block all traffic to and from chosen countries with Windows Firewall rules built from the offline GeoIP database.
+- **DNS bypass detection** — connections that use encrypted DNS (DoH to well-known resolvers, DNS over TLS) or an app's own DNS server are flagged in Connections, with an alert for encrypted DNS, which also escapes the block lists.
 
 Also:
 
@@ -89,7 +93,7 @@ flowchart LR
         Pipe["Named pipe server"]
     end
     subgraph UI["NetMonitor (WPF tray app, runs as you)"]
-        Views["Graph · Firewall · Usage · Things · Alerts · Settings"]
+        Views["Graph · Firewall · Connections · Usage · Things · Alerts · Settings"]
     end
     ETW --> Capture
     Ring --> Pipe
@@ -244,12 +248,13 @@ Net-Monitor/
 │  │  ├─ Monitoring/            Monitor engine, alerts, system (start-up / hosts) watcher, resolvers
 │  │  ├─ Storage/               SQLite schema and queries
 │  │  ├─ Geo/                   Offline GeoIP (DB-IP Lite) download and lookups
-│  │  ├─ Firewall/              Windows Firewall COM interop
+│  │  ├─ Firewall/              Windows Firewall COM interop (app modes, country rules)
+│  │  ├─ Protection/            Hosts-file block lists and country blocking
 │  │  ├─ Devices/               Local network (ARP) scanner
 │  │  └─ Ipc/                   Named pipe server
 │  └─ NetMonitor.App/           WPF tray UI
 │     ├─ Controls/              Custom-drawn TrafficGraph and WorldMap
-│     ├─ Views/                 Graph, Firewall, Usage, Things, Alerts, Settings
+│     ├─ Views/                 Graph, Firewall, Connections, Usage, Things, Alerts, Settings
 │     ├─ Infrastructure/        Service client, live store, tray, toasts, theme manager
 │     ├─ Themes/                Dark and Light colour palettes
 │     └─ Assets/                World outlines and country label points
@@ -265,6 +270,8 @@ Net-Monitor/
 | GeoIP database (after you opt in) | `%ProgramData%\NetMonitor\geo.db` |
 | Service log (rotated at 1 MB) | `%ProgramData%\NetMonitor\service.log` |
 | Last seen start-up entries and hosts file summary | `%ProgramData%\NetMonitor\system-snapshot.txt` |
+| Downloaded block lists | `%ProgramData%\NetMonitor\blocklist-*.txt` |
+| Active block list | NetMonitor section at the end of `%WINDIR%\System32\drivers\etc\hosts` |
 | UI theme choice | `HKCU\Software\NetMonitor` |
 
 *Settings → History → Open data folder* takes you there.
@@ -279,6 +286,8 @@ Net-Monitor/
   every few hours or when your network changes. Turn it off under Settings > General.
 - Reverse DNS lookups for remote hosts go through your normal DNS resolver.
 - Domain names come from DNS lookups Windows already makes; NetMonitor only reads the answers locally and stores the name next to the IP.
+- Block lists are downloaded only when you turn them on (from `raw.githubusercontent.com` and `urlhaus.abuse.ch`), then weekly.
+- Connection history (app, remote address, port, bytes, start and end time) is kept for the same retention period as usage history.
 
 ## Performance
 
@@ -305,6 +314,8 @@ custom-drawn charts with frozen geometry, and the UI freeing its window and cach
 | `Platform linker not found` when publishing | Install the C++ components listed in [step 5](#5-optional-native-aot-service), or add `-p:PublishAot=false`. |
 | Build fails because files are locked | A running copy of NetMonitor or its service is holding the output folder. Close or stop it, or build with `-o <another folder>`. |
 | Things tab only shows the router | Other devices may be asleep, or the router isolates Wi-Fi clients (common on guest and mesh networks). |
+| Block list shows "Could not update the hosts file" | Security software (or Defender's tamper protection) is guarding the hosts file. Allow NetMonitor.Service.exe in that product, or use only country and app blocking. |
+| A blocked domain still loads in a browser | The browser probably uses secure (encrypted) DNS. Turn it off in the browser's settings, or block the app's DNS resolver; NetMonitor flags these connections. |
 | An app stays blocked after uninstalling | Remove the rules: `Get-NetFirewallRule -DisplayName "NetMonitor Block*" \| Remove-NetFirewallRule` (administrator). |
 
 Details of any failed request are written to `service.log`.
@@ -312,9 +323,9 @@ Details of any failed request are written to `service.log`.
 ## Roadmap
 
 - Signed installer
-- Per-app connection details (live list of hosts and ports for one app)
-- Block by domain or country
-- Optional DNS-over-HTTPS awareness and per-app network profiles
+- Ask-to-connect per domain (needs a Windows Filtering Platform driver)
+- Wildcard domain blocking (subdomains), which the hosts file can't do
+- Per-network profiles (different rules on home and public Wi-Fi)
 
 Ideas and pull requests are welcome.
 
@@ -323,6 +334,7 @@ Ideas and pull requests are welcome.
 - **IP geolocation by [DB-IP](https://db-ip.com)** — *IP to Country Lite* database, licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Downloaded on demand; not bundled.
 - **Map data from [Natural Earth](https://www.naturalearthdata.com)** — public domain.
+- **Block lists** — [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) and [URLhaus](https://urlhaus.abuse.ch) by abuse.ch (CC0). Downloaded on demand; not bundled.
 - **[Microsoft.Data.Sqlite](https://learn.microsoft.com/dotnet/standard/data/sqlite/)** — MIT.
 - UI and feature set inspired by [GlassWire](https://www.glasswire.com). NetMonitor is an independent
   project and is not affiliated with GlassWire.

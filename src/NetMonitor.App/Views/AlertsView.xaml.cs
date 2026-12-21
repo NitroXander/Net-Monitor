@@ -35,7 +35,7 @@ public partial class AlertsView : UserControl, IPage
         AlertsList.ItemsSource = alerts.Select(a => new AlertRow(
             a.Title,
             a.Detail,
-            a.Kind is AlertKinds.NewApp or AlertKinds.AskToConnect or AlertKinds.IdleUpload or AlertKinds.Unusual ? a.AppKey : null,
+            a.Kind is AlertKinds.NewApp or AlertKinds.AskToConnect or AlertKinds.IdleUpload or AlertKinds.Unusual or AlertKinds.DnsBypass ? a.AppKey : null,
             DateTimeOffset.FromUnixTimeSeconds(a.Time).ToLocalTime().ToString("g"))).ToList();
         EmptyText.Visibility = alerts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         SummaryText.Text = alerts.Count == 0 ? "" : $"{alerts.Count} alert{(alerts.Count == 1 ? "" : "s")}";

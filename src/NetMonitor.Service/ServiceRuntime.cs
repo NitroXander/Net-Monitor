@@ -5,6 +5,7 @@ using NetMonitor.Service.Firewall;
 using NetMonitor.Service.Geo;
 using NetMonitor.Service.Ipc;
 using NetMonitor.Service.Monitoring;
+using NetMonitor.Service.Protection;
 using NetMonitor.Service.Storage;
 
 namespace NetMonitor.Service;
@@ -20,6 +21,7 @@ internal sealed class ServiceRuntime : IDisposable
     private readonly GeoIpDatabase _geo;
     private readonly PipeServer _pipe;
     private readonly string _dataDirectory;
+    private readonly ProtectionManager _protection;
     private SystemWatcher? _watcher;
 
     public MonitorEngine Engine { get; }
@@ -34,6 +36,7 @@ internal sealed class ServiceRuntime : IDisposable
         _geo = new GeoIpDatabase(dataDirectory);
         _geo.Updated += () => Task.Run(BackfillCountries);
         Engine = new MonitorEngine(_store, _hosts, _geo);
+        _protection = new ProtectionManager(dataDirectory, _geo, _store, () => Engine.Settings);
         _pipe = new PipeServer(HandleAsync);
     }
 
@@ -43,7 +46,10 @@ internal sealed class ServiceRuntime : IDisposable
         if (servePipe)
             _pipe.Start();
         if (capture)
+        {
             _watcher = new SystemWatcher(_store, _dataDirectory, () => Engine.Settings.AlertSystemChanges);
+            _protection.Start();
+        }
         _ = Task.Run(ReconcileBlockedApps);
         if (_geo.Available)
         {
@@ -74,16 +80,16 @@ internal sealed class ServiceRuntime : IDisposable
         }
     }
 
-    /// <summary>Clears "blocked" flags whose firewall rules were removed outside NetMonitor.</summary>
+    /// <summary>Resets apps to "allow" when their firewall rules were removed outside NetMonitor.</summary>
     private void ReconcileBlockedApps()
     {
         try
         {
             foreach (var app in _store.Apps())
             {
-                if (app.Blocked && (app.Path is null || !FirewallManager.IsBlocked(app.Path)))
+                if (app.Mode != AppModes.Allow && (app.Path is null || !FirewallManager.HasRules(app.Path)))
                 {
-                    _store.SetBlocked(app.Key, false);
+                    _store.SetMode(app.Key, AppModes.Allow);
                     Log.Info($"Firewall rule missing, marking as allowed: {app.Path ?? app.Name}");
                 }
             }
@@ -117,12 +123,15 @@ internal sealed class ServiceRuntime : IDisposable
                 _store.ClearAlerts();
                 return new Response();
             case Ops.SetBlocked:
-                if (request.AppKey is null || _store.AppPath(request.AppKey) is not { } path)
-                    return Response.Fail("This application cannot be blocked (no executable path).");
-                await Task.Run(() => FirewallManager.SetBlocked(path, request.Flag), cancel);
-                _store.SetBlocked(request.AppKey, request.Flag);
-                Log.Info($"{(request.Flag ? "Blocked" : "Unblocked")} {path}");
-                return new Response();
+                return await SetAppModeAsync(request.AppKey, request.Flag ? AppModes.Block : AppModes.Allow, cancel);
+            case Ops.SetAppMode:
+                return await SetAppModeAsync(request.AppKey, request.Mode, cancel);
+            case Ops.Connections:
+                return new Response { Connections = Engine.GetConnections() };
+            case Ops.ConnectionHistory:
+                return new Response { Connections = _store.ConnectionHistory(request.From, request.To, request.Text, 5000) };
+            case Ops.Protection:
+                return new Response { Protection = _protection.Status };
             case Ops.Devices:
                 return new Response { Devices = await DeviceScanner.GetDevicesAsync(request.Flag, cancel) };
             case Ops.GetSettings:
@@ -140,18 +149,36 @@ internal sealed class ServiceRuntime : IDisposable
                 settings.RetentionDays = Math.Clamp(settings.RetentionDays, 1, 3650);
                 settings.DailyLimitMb = Math.Clamp(settings.DailyLimitMb, 0, 100_000_000);
                 settings.MonthlyLimitMb = Math.Clamp(settings.MonthlyLimitMb, 0, 100_000_000);
+                settings.BlockedDomains = [.. settings.BlockedDomains.Select(ProtectionManager.NormalizeDomain).OfType<string>().Distinct().Take(10_000)];
+                settings.BlockedCountries = [.. settings.BlockedCountries.Select(c => c.Trim().ToUpperInvariant())
+                    .Where(c => c.Length == 2 && c.All(char.IsAsciiLetterUpper)).Distinct()];
+                var previous = Engine.Settings;
                 _store.SaveSettings(settings);
                 Engine.Settings = settings;
+                _protection.OnSettingsChanged(previous, settings);
                 return new Response { Settings = settings };
             default:
                 return Response.Fail($"Unknown operation '{request.Op}'");
         }
     }
 
+    private async Task<Response> SetAppModeAsync(string? appKey, int mode, CancellationToken cancel)
+    {
+        if (mode is < AppModes.Allow or > AppModes.LocalOnly)
+            return Response.Fail("Unknown firewall mode.");
+        if (appKey is null || _store.AppPath(appKey) is not { } path)
+            return Response.Fail("This application cannot be blocked (no executable path).");
+        await Task.Run(() => FirewallManager.SetMode(path, mode), cancel);
+        _store.SetMode(appKey, mode);
+        Log.Info($"Firewall mode {mode} for {path}");
+        return new Response();
+    }
+
     public void Dispose()
     {
         _pipe.Dispose();
         _watcher?.Dispose();
+        _protection.Dispose();
         Engine.Dispose();
         _hosts.Dispose();
         _geo.Dispose();
