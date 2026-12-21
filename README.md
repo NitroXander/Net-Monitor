@@ -72,6 +72,9 @@ Protection and alerts:
 - **Automatic profiles** — tie a firewall profile to a network (identified by its router), and NetMonitor switches to it whenever you join.
 - **Incognito apps** — keep chosen apps out of the history; their traffic still counts in the totals.
 - **Blocked connections log** — optional. Turns on the Windows "Filtering Platform Connection" failure audit and lists blocked attempts (app, direction, address, port, attempts) for the last hour to 30 days.
+- **Password lock** — optional (*Settings → General*). Changing settings, firewall rules, profiles or app modes, and clearing alerts, then needs a password. The service enforces it and stores only a salted PBKDF2 hash, so other accounts on the PC can't bypass it through the UI. Watching traffic stays open.
+- **Host details** — select a connection and click **Host details** (or right-click a host in an app's details on Firewall Protect) to see who owns the address: network name, address range, organisation, abuse contact and registry, from the public RDAP (whois) records.
+- **Usage by network** — *Settings → Data Plan* shows how much each Wi-Fi or wired network used today, this month, in the last 30 days or 12 months.
 
 Also:
 
@@ -80,7 +83,7 @@ Also:
 - **Window transparency** — a slider (up to 60%) that fades the whole window so the apps behind show through.
 - **Modern window** — rounded corners and cards, and round blue / green / red window buttons that reveal their icon on hover.
 - **Custom notifications** — stacked toasts with the app's icon that slide in and fade out slowly.
-- **Tray icon** — closing the window keeps monitoring in the background and releases UI memory.
+- **Tray icon** — closing the window keeps monitoring in the background and releases UI memory. Hover it for the current download and upload speed; right-click to turn the firewall or Block All on or off, switch profiles, or snooze alerts.
 - **Offline GeoIP** — country lookups for remote hosts use a local database; those addresses never leave your PC. Only your own location is looked up online (optional, see [Privacy](#privacy)).
 
 ## How it works
@@ -297,6 +300,7 @@ Net-Monitor/
 - Block lists are downloaded only when you turn them on (from `raw.githubusercontent.com` and `urlhaus.abuse.ch`), then weekly.
 - Connection history (app, remote address, port, bytes, start and end time) is kept for the same retention period as usage history.
 - VirusTotal is only contacted if you add your own API key. Only SHA-256 hashes of app files are sent (to `www.virustotal.com`), never the files. The key stays in the service's database and is never sent back to the UI.
+- **Host details** contacts `rdap.org` (which forwards to the regional internet registry: ARIN, RIPE, APNIC, LACNIC or AFRINIC) only when you click it, and sends only that one IP address. Private and local addresses are never looked up.
 
 ## Performance
 

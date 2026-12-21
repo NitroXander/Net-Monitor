@@ -79,6 +79,16 @@ internal sealed class UsageStore : IDisposable
             protocol TEXT NOT NULL,
             count INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS ix_blocked_time ON blocked(time);
+        CREATE TABLE IF NOT EXISTS networks(
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            last_seen INTEGER NOT NULL) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS network_usage(
+            network TEXT NOT NULL,
+            day INTEGER NOT NULL,
+            bytes_in INTEGER NOT NULL,
+            bytes_out INTEGER NOT NULL,
+            PRIMARY KEY(network, day)) WITHOUT ROWID;
         """;
 
     private const string AppColumns =
@@ -751,6 +761,49 @@ internal sealed class UsageStore : IDisposable
                 "ON CONFLICT(network, mac) DO UPDATE SET ip = excluded.ip, last_seen = excluded.last_seen RETURNING first_seen",
                 ("$n", network), ("$m", mac), ("$ip", ip), ("$t", now));
             return (long)cmd.ExecuteScalar()! == now;
+        }
+    }
+
+    /// <param name="day">Start of the local day (Unix seconds).</param>
+    public void AddNetworkUsage(string network, string name, long day, long bytesIn, long bytesOut)
+    {
+        lock (_lock)
+        {
+            using var tx = _db.BeginTransaction();
+            using (var cmd = Command(
+                       "INSERT INTO networks(id, name, last_seen) VALUES($n, $name, $t) " +
+                       "ON CONFLICT(id) DO UPDATE SET name = excluded.name, last_seen = excluded.last_seen",
+                       ("$n", network), ("$name", name), ("$t", ByteFormat.UnixNow())))
+            {
+                cmd.Transaction = tx;
+                cmd.ExecuteNonQuery();
+            }
+            using (var cmd = Command(
+                       "INSERT INTO network_usage(network, day, bytes_in, bytes_out) VALUES($n, $d, $i, $o) " +
+                       "ON CONFLICT(network, day) DO UPDATE SET bytes_in = bytes_in + excluded.bytes_in, bytes_out = bytes_out + excluded.bytes_out",
+                       ("$n", network), ("$d", day), ("$i", bytesIn), ("$o", bytesOut)))
+            {
+                cmd.Transaction = tx;
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    /// <summary>Traffic per network for the local days starting in [fromDay, toDay).</summary>
+    public List<UsageRow> NetworkUsage(long fromDay, long toDay)
+    {
+        lock (_lock)
+        {
+            using var cmd = Command(
+                "SELECT u.network, COALESCE(n.name, u.network), SUM(u.bytes_in) AS i, SUM(u.bytes_out) AS o FROM network_usage u " +
+                "LEFT JOIN networks n ON n.id = u.network WHERE u.day >= $f AND u.day < $t GROUP BY u.network ORDER BY i + o DESC",
+                ("$f", fromDay), ("$t", toDay));
+            using var reader = cmd.ExecuteReader();
+            var result = new List<UsageRow>();
+            while (reader.Read())
+                result.Add(new UsageRow { Key = reader.GetString(0), Name = reader.GetString(1), In = reader.GetInt64(2), Out = reader.GetInt64(3) });
+            return result;
         }
     }
 

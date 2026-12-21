@@ -105,8 +105,10 @@ public partial class SettingsWindow : Window
                      AlertNewApp, AlertIdleUpload, AlertUnusual, AlertSystemChanges, AlertDnsBypass, Retention,
                      DailyLimit, MonthlyLimit, BlockAds, BlockMalware, BlockedDomainsBox, CountryPicker, AddCountryButton,
                      AlertNewDevice, AlertNetworkChanges, AlertAppChanges, LogBlocked, VirusTotalKey, RemoveVirusTotalKey, VirusTotalAuto,
+                     SetPasswordButton, RemovePasswordButton,
                  })
             control.IsEnabled = connected;
+        ShowPassword();
         ServiceStatus.Text = connected
             ? "The NetMonitor service is running and recording network usage."
             : ServiceClient.NotRunningMessage + " Install it so monitoring runs in the background even when this window is closed.";
@@ -172,10 +174,40 @@ public partial class SettingsWindow : Window
             return;
         TodayUsage.Text = Describe("Today", usage.Today, _settings.DailyLimitMb);
         MonthUsage.Text = Describe("This month", usage.Month, _settings.MonthlyLimitMb);
+        await RefreshNetworkUsageAsync();
 
         static string Describe(string label, long used, long limitMb) => limitMb > 0
             ? $"{label}: {ByteFormat.Size(used)} of {ByteFormat.Size(limitMb * 1024 * 1024)} ({Math.Min(999, used * 100 / (limitMb * 1024 * 1024))}%)"
             : $"{label}: {ByteFormat.Size(used)}";
+    }
+
+    public sealed record NetworkUsageItem(string Name, string InText, string OutText, string TotalText, Visibility CurrentVisibility);
+
+    private async Task RefreshNetworkUsageAsync()
+    {
+        var today = DateTime.Today;
+        var from = (NetworkPeriod.SelectedItem as ComboBoxItem)?.Tag switch
+        {
+            "today" => today,
+            "30" => today.AddDays(-29),
+            "365" => new DateTime(today.Year, today.Month, 1).AddMonths(-11),
+            _ => new DateTime(today.Year, today.Month, 1),
+        };
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var response = await App.Service.SendAsync(new Request { Op = Ops.NetworkUsage, From = new DateTimeOffset(from).ToUnixTimeSeconds(), To = now + 60 });
+        var current = (await App.Service.SendAsync(new Request { Op = Ops.Firewall })).Firewall?.Network;
+        var rows = response.Usage ?? [];
+        NetworkUsageList.ItemsSource = rows.Select(r => new NetworkUsageItem(r.Name, ByteFormat.Size(r.In), ByteFormat.Size(r.Out),
+            ByteFormat.Size(r.In + r.Out), r.Name == current ? Visibility.Visible : Visibility.Collapsed)).ToList();
+        NetworkUsageNote.Text = rows.Count == 0
+            ? "No usage recorded per network yet. It starts counting from this version on."
+            : "Networks are told apart by their router, so the same Wi-Fi name in two places counts separately.";
+    }
+
+    private async void NetworkPeriod_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_ready)
+            await RefreshNetworkUsageAsync();
     }
 
     private void AddCountry_Click(object sender, RoutedEventArgs e)
@@ -307,6 +339,45 @@ public partial class SettingsWindow : Window
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetMonitor");
         if (Directory.Exists(folder))
             Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+    }
+
+    private void ShowPassword()
+    {
+        var set = _settings?.PasswordSet == true;
+        PasswordStatus.Text = _settings is null ? "Needs the NetMonitor service."
+            : set ? "A password is set. Changes need it." : "No password. Anyone signed in to this PC can change NetMonitor's settings and rules.";
+        SetPasswordButton.Content = set ? "Change password" : "Set password";
+        RemovePasswordButton.Visibility = set ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void SetPassword_Click(object sender, RoutedEventArgs e)
+    {
+        if (PasswordDialog.AskNew(this, _settings?.PasswordSet == true ? "Choose a new password." : "Choose a password for NetMonitor's settings.") is not { } password)
+            return;
+        await ChangePasswordAsync(password);
+    }
+
+    private async void RemovePassword_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, "Remove the password? Anyone signed in to this PC will be able to change NetMonitor's settings and rules.",
+                "NetMonitor", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+            await ChangePasswordAsync("");
+    }
+
+    /// <summary>Asks for the current password first if one is set (the service requires it).</summary>
+    private async Task ChangePasswordAsync(string password)
+    {
+        var response = await App.Service.SendAsync(new Request { Op = Ops.SetPassword, Text = password });
+        if (!response.Ok)
+        {
+            if (!response.Locked)
+                MessageBox.Show(this, response.Error, "NetMonitor", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        ServiceClient.Password = password.Length > 0 ? password : null;
+        if (_settings is not null && response.Settings is { } saved)
+            _settings.PasswordSet = saved.PasswordSet;
+        ShowPassword();
     }
 
     private bool _removeVirusTotalKey;

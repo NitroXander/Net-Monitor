@@ -39,6 +39,16 @@ public static class Ops
     public const string CheckVirusTotal = "checkVirusTotal";
     /// <summary>Connections Windows Firewall blocked in [From, To] (needs <see cref="ServiceSettings.LogBlocked"/>).</summary>
     public const string Blocked = "blocked";
+    /// <summary>Traffic per network (Wi-Fi or wired), by local day, for From..To.</summary>
+    public const string NetworkUsage = "networkUsage";
+    /// <summary>Sets the settings password to <see cref="Request.Text"/> ("" removes it); needs the current one in <see cref="Request.Password"/>.</summary>
+    public const string SetPassword = "setPassword";
+    /// <summary>Checks <see cref="Request.Password"/> without changing anything.</summary>
+    public const string CheckPassword = "checkPassword";
+
+    /// <summary>Operations that change protection or settings; refused without the password once one is set.</summary>
+    public static bool NeedsPassword(string op) => op is SetSettings or SetFirewall or SetAppMode or SetBlocked or SetIncognito
+        or ClearAlerts or SetPassword;
 }
 
 /// <summary>Firewall treatment of one app (<see cref="AppInfo.Mode"/>).</summary>
@@ -110,6 +120,8 @@ public sealed class Request
     public FirewallChange? Firewall { get; set; }
     /// <summary>Sent with every request: seconds since the user last touched mouse or keyboard (-1 = unknown).</summary>
     public int IdleSeconds { get; set; } = -1;
+    /// <summary>The settings password, for operations in <see cref="Ops.NeedsPassword"/> when one is set.</summary>
+    public string? Password { get; set; }
 }
 
 public sealed class Response
@@ -132,6 +144,8 @@ public sealed class Response
     public FirewallState? Firewall { get; set; }
     public TrafficTotals? Totals { get; set; }
     public List<BlockedInfo>? Blocked { get; set; }
+    /// <summary>Refused because the settings password is missing or wrong.</summary>
+    public bool Locked { get; set; }
 
     public static Response Fail(string error) => new() { Ok = false, Error = error };
 }
@@ -326,6 +340,8 @@ public sealed class ServiceSettings
     public bool VirusTotalKeySet { get; set; }
     /// <summary>Look up every new app's file hash automatically.</summary>
     public bool VirusTotalAuto { get; set; } = true;
+    /// <summary>Changes need a password (set with <see cref="Ops.SetPassword"/>; read-only here).</summary>
+    public bool PasswordSet { get; set; }
 }
 
 /// <summary>Kinds of <see cref="AlertInfo.Kind"/> the UI treats specially.</summary>

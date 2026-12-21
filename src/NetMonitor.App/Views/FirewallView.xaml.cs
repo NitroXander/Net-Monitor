@@ -30,7 +30,8 @@ public sealed class HostDetailVm(UsageRow row, double fraction, bool active)
     private const double MaxBar = 120;
 
     public string Name { get; } = row.Name;
-    public string Tip { get; } = row.Name == row.Key ? row.Key : $"{row.Name}\n{row.Key}";
+    public string Ip { get; } = row.Key.Split('\n')[0];
+    public string Tip { get; } = (row.Name == row.Key ? row.Key : $"{row.Name}\n{row.Key}") + "\nRight-click for host details";
     public string? Country { get; } = row.Country;
     public Visibility CountryVisibility => string.IsNullOrEmpty(Country) ? Visibility.Collapsed : Visibility.Visible;
     public Visibility ActiveVisibility { get; } = active ? Visibility.Visible : Visibility.Collapsed;
@@ -707,6 +708,19 @@ public partial class FirewallView : UserControl, IPage
 
     private void AppsList_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (e.OriginalSource is FrameworkElement { DataContext: HostDetailVm host })
+        {
+            e.Handled = true;
+            var hostMenu = new ContextMenu { PlacementTarget = AppsList, Placement = PlacementMode.MousePoint };
+            var details = new MenuItem { Header = "Host details\u2026", Icon = Glyph("\uE946") };
+            details.Click += (_, _) => HostInfoWindow.Show(Window.GetWindow(this), host.Name == host.Ip ? null : host.Name, host.Ip, host.Country);
+            var copy = new MenuItem { Header = host.Name == host.Ip ? "Copy address" : "Copy name", Icon = Glyph("\uE8C8") };
+            copy.Click += (_, _) => Clipboard.SetText(host.Name);
+            hostMenu.Items.Add(details);
+            hostMenu.Items.Add(copy);
+            hostMenu.IsOpen = true;
+            return;
+        }
         if (e.OriginalSource is not FrameworkElement { DataContext: FirewallRowVm row })
             return;
         e.Handled = true;

@@ -87,6 +87,7 @@
         <Border x:Name="ActionBar" Grid.Row="2" Style="{StaticResource Card}" Margin="0,12,0,0" Padding="14,10" Visibility="Collapsed">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="Host details" Margin="8,0,0,0" Click="HostDetails_Click" ToolTip="Who owns this address (looked up with RDAP, the successor to whois)" />
                     <Button x:Name="BlockDomainButton" Content="Block domain" Margin="8,0,0,0" Click="BlockDomain_Click" />
                     <Button x:Name="BlockAppButton" Content="Block app" Margin="8,0,0,0" Click="BlockApp_Click" />
                     <Button Content="Copy address" Margin="8,0,0,0" Click="Copy_Click" />

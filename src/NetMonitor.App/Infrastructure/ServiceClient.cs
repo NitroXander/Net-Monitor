@@ -17,7 +17,46 @@ public sealed class ServiceClient : IDisposable
     private StreamReader? _reader;
     private StreamWriter? _writer;
 
+    private static readonly SemaphoreSlim s_prompt = new(1, 1);
+
+    /// <summary>The settings password, kept in memory after the user enters it and sent with changes.</summary>
+    public static string? Password { get; set; }
+
+    /// <summary>Asks the user for the settings password (message explains why); null when they cancel.</summary>
+    public static Func<string, Task<string?>>? PromptPassword { get; set; }
+
     public async Task<Response> SendAsync(Request request, CancellationToken cancel = default)
+    {
+        var attach = Ops.NeedsPassword(request.Op);
+        while (true)
+        {
+            var sent = Password;
+            if (attach)
+                request.Password = sent;
+            var response = await SendOnceAsync(request, cancel);
+            if (!response.Locked || !attach || PromptPassword is null)
+                return response;
+            await s_prompt.WaitAsync(cancel);
+            try
+            {
+                // Another request may have asked while this one waited.
+                if (Password != sent)
+                    continue;
+                var entered = await PromptPassword(sent is null
+                    ? "NetMonitor's settings are locked. Enter the password to make this change."
+                    : "That password isn't right. Try again.");
+                if (entered is null)
+                    return response;
+                Password = entered;
+            }
+            finally
+            {
+                s_prompt.Release();
+            }
+        }
+    }
+
+    private async Task<Response> SendOnceAsync(Request request, CancellationToken cancel)
     {
         await _gate.WaitAsync(cancel);
         try

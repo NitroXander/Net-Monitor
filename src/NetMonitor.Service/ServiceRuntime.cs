@@ -26,6 +26,7 @@ internal sealed class ServiceRuntime : IDisposable
     private readonly AppFileChecker _files;
     private readonly VirusTotalClient _virusTotal;
     private readonly BlockedLog _blocked;
+    private readonly PasswordLock _lock;
     private SystemWatcher? _watcher;
     private NetworkWatcher? _network;
     private Timer? _tempTimer;
@@ -48,7 +49,9 @@ internal sealed class ServiceRuntime : IDisposable
         _files = new AppFileChecker(_store, () => Engine.Settings);
         _virusTotal = new VirusTotalClient(_store, _files, () => Engine.Settings);
         _blocked = new BlockedLog(_store);
+        _lock = new PasswordLock(_store);
         Engine.AppSeen = _files.Enqueue;
+        Engine.CurrentNetwork = () => _network?.Current;
         Engine.Incognito = _store.IncognitoAppIds();
         _pipe = new PipeServer(HandleAsync);
     }
@@ -156,6 +159,7 @@ internal sealed class ServiceRuntime : IDisposable
         var copy = System.Text.Json.JsonSerializer.Deserialize(json, ProtocolJson.Default.ServiceSettings)!;
         copy.VirusTotalKeySet = !string.IsNullOrEmpty(copy.VirusTotalApiKey);
         copy.VirusTotalApiKey = null;
+        copy.PasswordSet = _lock.IsSet;
         return copy;
     }
 
@@ -212,6 +216,7 @@ internal sealed class ServiceRuntime : IDisposable
         settings.VirusTotalApiKey = settings.VirusTotalApiKey is null ? previous.VirusTotalApiKey
             : settings.VirusTotalApiKey.Trim() is { Length: > 0 } key ? key : null;
         settings.VirusTotalKeySet = false;
+        settings.PasswordSet = false;
         _store.SaveSettings(settings);
         Engine.Settings = settings;
         _protection.OnSettingsChanged(previous, settings);
@@ -225,8 +230,17 @@ internal sealed class ServiceRuntime : IDisposable
     private async Task<Response> HandleAsync(Request request, CancellationToken cancel)
     {
         Engine.ReportIdle(request.IdleSeconds);
+        if ((Ops.NeedsPassword(request.Op) || request.Op == Ops.CheckPassword) && !await _lock.CheckAsync(request.Password, cancel))
+            return new Response { Ok = false, Locked = true, Error = "NetMonitor settings are locked with a password." };
         switch (request.Op)
         {
+            case Ops.CheckPassword:
+                return new Response();
+            case Ops.SetPassword:
+                if (request.Text is { Length: > 0 and < 4 })
+                    return Response.Fail("Use at least 4 characters.");
+                _lock.Set(request.Text);
+                return new Response { Settings = PublicSettings() };
             case Ops.Live:
                 return new Response { Live = Engine.GetLive(request.Since) };
             case Ops.DataUsage:
@@ -257,6 +271,9 @@ internal sealed class ServiceRuntime : IDisposable
                 return new Response();
             case Ops.Blocked:
                 return new Response { Blocked = Blocked(request.From, request.To) };
+            case Ops.NetworkUsage:
+                var fromDay = DateTimeOffset.FromUnixTimeSeconds(request.From).ToLocalTime();
+                return new Response { Usage = _store.NetworkUsage(new DateTimeOffset(fromDay.Date, fromDay.Offset).ToUnixTimeSeconds(), request.To) };
             case Ops.Connections:
                 return new Response { Connections = Engine.GetConnections() };
             case Ops.ConnectionHistory:

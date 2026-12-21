@@ -271,6 +271,12 @@ public partial class ConnectionsView : UserControl, IPage
         BlockAppButton.IsEnabled = c.AppPath is not null && App.Live.GetApp(c.AppKey) is not { Mode: AppModes.Block };
     }
 
+    private void HostDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (ConnectionsList.SelectedItem is ConnectionRowVm row)
+            HostInfoWindow.Show(Window.GetWindow(this), row.Info.Domain, row.Info.Ip, row.Info.Country);
+    }
+
     private async void BlockDomain_Click(object sender, RoutedEventArgs e)
     {
         if (ConnectionsList.SelectedItem is not ConnectionRowVm { Info.Domain: { } domain })

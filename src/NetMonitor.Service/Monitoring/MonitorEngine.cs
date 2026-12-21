@@ -63,6 +63,9 @@ internal sealed class MonitorEngine : IDisposable
     public Func<bool> FirewallEnabled { get; set; } = () => true;
     /// <summary>Called (on the tick thread) the first time in a session an app with a file uses the network.</summary>
     public Action<string>? AppSeen { get; set; }
+    /// <summary>The network the PC is on, so traffic totals can be kept per network.</summary>
+    public Func<NetworkIdentity?>? CurrentNetwork { get; set; }
+    private long _networkIn, _networkOut;
     /// <summary>Apps kept out of history: their traffic counts in the totals only.</summary>
     public HashSet<long> Incognito { get; set; } = [];
     private readonly HashSet<string> _seenThisSession = [];
@@ -274,6 +277,8 @@ internal sealed class MonitorEngine : IDisposable
             _sessionIn += totalIn;
             _sessionOut += totalOut;
         }
+        _networkIn += totalIn;
+        _networkOut += totalOut;
 
         if (++_ticksSinceFlush >= FlushEverySeconds)
             Flush();
@@ -431,6 +436,11 @@ internal sealed class MonitorEngine : IDisposable
     private void Flush()
     {
         _ticksSinceFlush = 0;
+        if (_networkIn + _networkOut > 0 && CurrentNetwork?.Invoke() is { } network)
+        {
+            _store.AddNetworkUsage(network.Id, network.Name, PeriodStarts().DayStart, _networkIn, _networkOut);
+            _networkIn = _networkOut = 0;
+        }
         if (_pending.Count == 0)
             return;
         _store.WriteUsage(_pendingMinute, _pending);

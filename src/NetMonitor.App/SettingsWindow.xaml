@@ -88,6 +88,14 @@
                         </ComboBox>
                     </StackPanel>
                     <Button Content="Open data folder" HorizontalAlignment="Left" Margin="0,14,0,0" Click="OpenDataFolder_Click" />
+                    <TextBlock Text="Password lock" Style="{StaticResource Section}" />
+                    <TextBlock x:Name="PasswordStatus" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button x:Name="SetPasswordButton" Content="Set password" Click="SetPassword_Click" />
+                        <Button x:Name="RemovePasswordButton" Content="Remove password" Margin="8,0,0,0" Click="RemovePassword_Click" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0"
+                               Text="When set, changing settings, firewall rules, profiles and app modes, or clearing alerts asks for the password. The service checks it, so other users on this PC can't get around it. NetMonitor remembers it until you close the main window. Watching traffic stays open to everyone." />
                 </StackPanel>
 
                 <!-- Appearance -->
@@ -214,6 +222,51 @@
                     </Grid>
                     <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,12,0,0"
                                Text="Leave empty or 0 for no limit. You get an alert at 80% and at 100%. Counts all traffic (download and upload) in local time." />
+
+                    <DockPanel Margin="0,18,0,8">
+                        <ComboBox x:Name="NetworkPeriod" DockPanel.Dock="Right" Width="150" SelectionChanged="NetworkPeriod_SelectionChanged">
+                            <ComboBoxItem Content="Today" Tag="today" />
+                            <ComboBoxItem Content="This month" Tag="month" IsSelected="True" />
+                            <ComboBoxItem Content="Last 30 days" Tag="30" />
+                            <ComboBoxItem Content="Last 12 months" Tag="365" />
+                        </ComboBox>
+                        <TextBlock Text="Usage by network" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Grid Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="100" />
+                            <ColumnDefinition Width="100" />
+                            <ColumnDefinition Width="100" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Network" Style="{StaticResource ColumnHeader}" />
+                        <TextBlock Grid.Column="1" Text="Downloaded" Style="{StaticResource ColumnHeader}" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="2" Text="Uploaded" Style="{StaticResource ColumnHeader}" HorizontalAlignment="Right" />
+                        <TextBlock Grid.Column="3" Text="Total" Style="{StaticResource ColumnHeader}" HorizontalAlignment="Right" />
+                    </Grid>
+                    <ItemsControl x:Name="NetworkUsageList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="100" />
+                                        <ColumnDefinition Width="100" />
+                                        <ColumnDefinition Width="100" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="current" Style="{StaticResource SubText}" Margin="8,0,0,0" Visibility="{Binding CurrentVisibility}" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding InText}" HorizontalAlignment="Right" />
+                                    <TextBlock Grid.Column="2" Text="{Binding OutText}" HorizontalAlignment="Right" />
+                                    <TextBlock Grid.Column="3" Text="{Binding TotalText}" HorizontalAlignment="Right" FontWeight="SemiBold" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="NetworkUsageNote" Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,6,0,0"
+                               Text="Networks are told apart by their router, so the same Wi-Fi name in two places counts separately." />
                 </StackPanel>
 
                 <!-- Service -->

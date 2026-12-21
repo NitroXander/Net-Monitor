@@ -58,14 +58,16 @@ internal sealed class PipeServer : IDisposable
         while (await reader.ReadLineAsync(cancel) is { } line)
         {
             Response response;
+            Request? request = null;
             try
             {
-                var request = JsonSerializer.Deserialize(line, ProtocolJson.Default.Request);
+                request = JsonSerializer.Deserialize(line, ProtocolJson.Default.Request);
                 response = request is null ? Response.Fail("Empty request") : await _handler(request, cancel);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Log.Error($"Request failed: {line}", ex);
+                // Only the operation name: requests can carry the settings password.
+                Log.Error($"Request failed: {request?.Op ?? "(unreadable)"}", ex);
                 response = Response.Fail(string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message);
             }
 

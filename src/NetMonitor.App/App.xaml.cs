@@ -42,6 +42,13 @@ public partial class App : Application
             (_, _) => Dispatcher.BeginInvoke(ShowMainWindow), null, Timeout.Infinite, executeOnlyOnce: false);
 
         _tray = new TrayIcon(ShowMainWindow, ExitApplication);
+        ServiceClient.PromptPassword = message => Dispatcher.InvokeAsync(() =>
+            PasswordDialog.Ask(Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? _window, message)).Task;
+        Live.Updated += () =>
+        {
+            if (Live.Samples.Count > 0)
+                _tray?.SetRates(Live.Samples[^1].In, Live.Samples[^1].Out);
+        };
         _alertTimer.Tick += async (_, _) => await PollAlertsAsync();
         _alertTimer.Start();
         _ = PollAlertsAsync();
@@ -59,6 +66,8 @@ public partial class App : Application
             {
                 _window = null;
                 Live.Stop();
+                _tray?.ClearRates();
+                ServiceClient.Password = null;
                 IconCache.Clear();
                 TrimMemory();
             };
