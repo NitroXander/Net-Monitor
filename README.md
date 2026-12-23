@@ -352,6 +352,20 @@ Details of any failed request are written to `service.log`.
 
 Ideas and pull requests are welcome.
 
+## Code signing policy
+
+Release builds are made by [GitHub Actions](.github/workflows/release.yml) from this repository's source and
+code-signed through the [SignPath Foundation](https://signpath.org/) open-source program (application in progress;
+until it is approved, releases are unsigned).
+
+- Committers and reviewers: [NitroXander](https://github.com/NitroXander)
+- Approvers (sign off each signed release): [NitroXander](https://github.com/NitroXander)
+
+All team members use multi-factor authentication on GitHub.
+
+Privacy: NetMonitor does not send information to other networked systems except for the features described under
+[Privacy](#privacy), each of which the user can turn off or starts themselves.
+
 ## Credits and data sources
 
 - **IP geolocation by [DB-IP](https://db-ip.com)** — *IP to Country Lite* database, licensed under
