@@ -83,6 +83,7 @@ Also:
 - **Window transparency** — a slider (up to 60%) that fades the whole window so the apps behind show through.
 - **Modern window** — rounded corners and cards, and round blue / green / red window buttons that reveal their icon on hover.
 - **Custom notifications** — stacked toasts with the app's icon that slide in and fade out slowly.
+- **Speed on the taskbar** — turn on *Show speed on taskbar* in the app menu or tray menu to see download and upload speed next to the clock. Right-click it to switch to bits per second (Mbps); double-click to open NetMonitor. It hides itself during full-screen apps and with an auto-hiding taskbar.
 - **Tray icon** — closing the window keeps monitoring in the background and releases UI memory. Hover it for the current download and upload speed; right-click to turn the firewall or Block All on or off, switch profiles, or snooze alerts.
 - **Offline GeoIP** — country lookups for remote hosts use a local database; those addresses never leave your PC. Only your own location is looked up online (optional, see [Privacy](#privacy)).
 
@@ -179,6 +180,14 @@ The capture needs administrator rights, so the service runs elevated while the U
 build, the UI finds the service in its sibling `bin` folder automatically.
 
 ### 4. Make a release package
+
+The quickest way: `powershell -File tools\build-release.ps1` publishes everything and writes
+`publish\release\NetMonitor-<version>-win-x64.zip` and the installer `NetMonitor-<version>-Setup.exe`
+(needs the step 5 C++ tools and [Inno Setup 6](https://jrsoftware.org/isinfo.php): `winget install JRSoftware.InnoSetup`).
+The installer puts NetMonitor in Program Files, installs the service, downloads the .NET 10 Desktop Runtime if it's
+missing, and its uninstaller removes the service and everything NetMonitor changed in Windows.
+
+Or by hand:
 
 Publish both apps into **one folder** — the UI looks for `NetMonitor.Service.exe` next to itself.
 

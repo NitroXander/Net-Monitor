@@ -15,12 +15,15 @@ public sealed class TrayIcon : IDisposable
     private readonly Forms.ToolStripMenuItem _blockAll = new("Block all traffic");
     private readonly Forms.ToolStripMenuItem _profiles = new("Firewall profile");
     private readonly Forms.ToolStripMenuItem _snooze = new("Snooze alerts for 1 hour");
+    private readonly Forms.ToolStripMenuItem _meter = new("Show speed on taskbar");
     private FirewallState? _state;
 
     public TrayIcon(Action open, Action exit)
     {
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Open NetMonitor", null, (_, _) => open());
+        menu.Items.Add("Show Mini Viewer", null, (_, _) => App.ShowMiniViewer());
+        menu.Items.Add(_meter);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(_firewall);
         menu.Items.Add(_blockAll);
@@ -32,8 +35,10 @@ public sealed class TrayIcon : IDisposable
         _firewall.Click += (_, _) => _ = ChangeAsync(new FirewallChange { Enabled = !(_state?.Enabled ?? true) });
         _blockAll.Click += (_, _) => _ = ChangeAsync(new FirewallChange { BlockAll = !(_state?.BlockAll ?? false) });
         _snooze.Click += (_, _) => AlertState.SnoozedUntil = AlertState.Snoozed ? default : DateTime.Now.AddHours(1);
+        _meter.Click += (_, _) => TaskbarMeter.Enabled = !TaskbarMeter.IsShown;
         menu.Opening += (_, _) =>
         {
+            _meter.Checked = TaskbarMeter.IsShown;
             _snooze.Checked = AlertState.Snoozed;
             _snooze.Text = AlertState.Snoozed ? $"Alerts snoozed until {AlertState.SnoozedUntil:t}" : "Snooze alerts for 1 hour";
             ShowState();

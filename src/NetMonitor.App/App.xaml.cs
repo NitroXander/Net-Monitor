@@ -37,6 +37,7 @@ public partial class App : Application
         }
 
         ThemeManager.Load();
+        StartupEntry.Apply();
         HomeLocation.Start();
         ThreadPool.RegisterWaitForSingleObject(_showSignal,
             (_, _) => Dispatcher.BeginInvoke(ShowMainWindow), null, Timeout.Infinite, executeOnlyOnce: false);
@@ -52,6 +53,8 @@ public partial class App : Application
         _alertTimer.Tick += async (_, _) => await PollAlertsAsync();
         _alertTimer.Start();
         _ = PollAlertsAsync();
+        if (TaskbarMeter.Enabled)
+            TaskbarMeter.ShowMeter();
 
         if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
             ShowMainWindow();
@@ -143,6 +146,8 @@ public partial class App : Application
         _alertTimer.Stop();
         Toasts.CloseAll();
         _mini?.Close();
+        foreach (var meter in Windows.OfType<TaskbarMeter>().ToList())
+            meter.Close();
         _tray?.Dispose();
         _tray = null;
         _window?.Close();

@@ -89,6 +89,9 @@ public partial class MainWindow : Window
         };
         menu.Items.Add(Item("Hide NetMonitor", "\uE73F", Close));
         menu.Items.Add(Item("Show Mini Viewer", "\uE9D9", () => App.ShowMiniViewer()));
+        var meter = Item("Show speed on taskbar", "\uEC27", () => TaskbarMeter.Enabled = !TaskbarMeter.IsShown);
+        meter.IsChecked = TaskbarMeter.IsShown;
+        menu.Items.Add(meter);
         menu.Items.Add(new Separator());
 
         var themes = Item("Themes", "\uE790", null);

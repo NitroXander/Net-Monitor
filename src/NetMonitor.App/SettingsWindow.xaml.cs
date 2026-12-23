@@ -15,8 +15,6 @@ namespace NetMonitor.App;
 public partial class SettingsWindow : Window
 {
     public const string AboutPage = "About";
-    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string RunValue = "NetMonitor";
     private const string ProjectUrl = "https://github.com/NitroXander/Net-Monitor";
 
     private static SettingsWindow? s_open;
@@ -46,8 +44,7 @@ public partial class SettingsWindow : Window
         TransparencySlider.Value = ThemeManager.Transparency;
         TransparencyText.Text = $"{ThemeManager.Transparency}%";
         ShowLocation.IsChecked = HomeLocation.Enabled;
-        using (var key = Registry.CurrentUser.OpenSubKey(RunKey))
-            StartWithWindows.IsChecked = key?.GetValue(RunValue) is not null;
+        StartWithWindows.IsChecked = StartupEntry.Enabled;
         AboutText.Text = $"NetMonitor {typeof(App).Assembly.GetName().Version?.ToString(3)}: an open-source network monitor and firewall for Windows.\n" +
                          $".NET {Environment.Version}, UI memory: {Environment.WorkingSet / 1048576} MB";
         ThemeManager.ApplyWindowEffects(this);
@@ -307,13 +304,8 @@ public partial class SettingsWindow : Window
             }
         }
 
-        using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
-        {
-            if (StartWithWindows.IsChecked == true && Environment.ProcessPath is { } exe)
-                key.SetValue(RunValue, $"\"{exe}\" --minimized");
-            else
-                key.DeleteValue(RunValue, throwOnMissingValue: false);
-        }
+        if (StartupEntry.Enabled != (StartWithWindows.IsChecked == true))
+            StartupEntry.Enabled = StartWithWindows.IsChecked == true;
         if (HomeLocation.Enabled != (ShowLocation.IsChecked == true))
             HomeLocation.SetEnabled(ShowLocation.IsChecked == true);
         _accepted = true;
