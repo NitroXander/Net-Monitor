@@ -1,8 +1,8 @@
 ; NetMonitor installer (Inno Setup 6). Build with tools\build-release.ps1, which publishes the apps first.
-; ISCC /DAppVersion=0.1.1 /DSourceDir=..\publish\release\NetMonitor installer\NetMonitor.iss
+; ISCC /DAppVersion=0.1.2 /DSourceDir=..\publish\release\NetMonitor installer\NetMonitor.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.1.1"
+  #define AppVersion "0.1.2"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\publish\release\NetMonitor"

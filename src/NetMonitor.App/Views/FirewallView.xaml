@@ -90,10 +90,10 @@
                     </DockPanel>
                     <TextBlock Text="{Binding Path}" Style="{StaticResource SubText}" FontSize="11" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" />
                 </StackPanel>
-                <Button Grid.Column="2" Style="{StaticResource StatePill}" Tag="{Binding InState}" IsEnabled="{Binding CanChange}"
-                        HorizontalAlignment="Left" VerticalAlignment="Center" Click="InPill_Click" ToolTip="Incoming connections" />
-                <Button Grid.Column="3" Style="{StaticResource StatePill}" Tag="{Binding OutState}" IsEnabled="{Binding CanChange}"
-                        HorizontalAlignment="Left" VerticalAlignment="Center" Click="OutPill_Click" ToolTip="Outgoing connections" />
+                <Button Grid.Column="2" Style="{StaticResource StatePill}" Tag="{Binding InState}" Content="{Binding InLimitText}" IsEnabled="{Binding CanChange}"
+                        HorizontalAlignment="Left" VerticalAlignment="Center" Click="InPill_Click" ToolTip="{Binding InTip}" />
+                <Button Grid.Column="3" Style="{StaticResource StatePill}" Tag="{Binding OutState}" Content="{Binding OutLimitText}" IsEnabled="{Binding CanChange}"
+                        HorizontalAlignment="Left" VerticalAlignment="Center" Click="OutPill_Click" ToolTip="{Binding OutTip}" />
                 <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                     <Border Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="3"
                             Width="24" Height="16" Margin="0,0,6,0" Visibility="{Binding CountryVisibility}">

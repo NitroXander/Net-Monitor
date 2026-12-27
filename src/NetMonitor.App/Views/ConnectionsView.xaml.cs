@@ -128,10 +128,16 @@ public partial class ConnectionsView : UserControl, IPage
 
     private bool IsLive => _live;
 
+    private bool _refreshAgain;
+
     private async Task RefreshAsync(bool reorder = false)
     {
         if (_busy)
+        {
+            if (reorder)
+                _refreshAgain = true;
             return;
+        }
         _busy = true;
         try
         {
@@ -157,6 +163,11 @@ public partial class ConnectionsView : UserControl, IPage
         finally
         {
             _busy = false;
+            if (_refreshAgain)
+            {
+                _refreshAgain = false;
+                _ = RefreshAsync(reorder: true);
+            }
         }
     }
 

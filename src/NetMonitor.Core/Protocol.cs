@@ -46,9 +46,12 @@ public static class Ops
     /// <summary>Checks <see cref="Request.Password"/> without changing anything.</summary>
     public const string CheckPassword = "checkPassword";
 
+    /// <summary>Sets an app's speed limit: <see cref="Request.Flag"/> = incoming, <see cref="Request.RateBits"/> = bits per second (0 removes it).</summary>
+    public const string SetRateLimit = "setRateLimit";
+
     /// <summary>Operations that change protection or settings; refused without the password once one is set.</summary>
     public static bool NeedsPassword(string op) => op is SetSettings or SetFirewall or SetAppMode or SetBlocked or SetIncognito
-        or ClearAlerts or SetPassword;
+        or ClearAlerts or SetPassword or SetRateLimit;
 }
 
 /// <summary>Firewall treatment of one app (<see cref="AppInfo.Mode"/>).</summary>
@@ -112,6 +115,9 @@ public sealed class Request
     public string? Path { get; set; }
     public bool Flag { get; set; }
     public int Mode { get; set; }
+    public long RateBits { get; set; }
+    /// <summary>For <see cref="Ops.SetRateLimit"/>: firewall mode to apply together with the limit, if it changes.</summary>
+    public int? LimitMode { get; set; }
     /// <summary>For <see cref="Ops.SetAppMode"/>: revert after this many seconds; -1 = until restart; 0 = permanent.</summary>
     public int Seconds { get; set; }
     /// <summary>Search text for <see cref="Ops.ConnectionHistory"/>.</summary>
@@ -185,6 +191,10 @@ public sealed class AppInfo
     /// <summary>Unix time the temporary <see cref="Mode"/> ends; -1 = at restart; 0 = not temporary.</summary>
     public long TempUntil { get; set; }
     public bool Incognito { get; set; }
+    /// <summary>Download limit in bits per second; 0 = unlimited.</summary>
+    public long RateIn { get; set; }
+    /// <summary>Upload limit in bits per second; 0 = unlimited.</summary>
+    public long RateOut { get; set; }
     public string? Sha256 { get; set; }
     /// <summary>Publisher from the file's Authenticode signature, if signed.</summary>
     public string? Signer { get; set; }
@@ -318,6 +328,12 @@ public sealed class ServiceSettings
     /// <summary>Data caps in megabytes; 0 = no limit.</summary>
     public long DailyLimitMb { get; set; }
     public long MonthlyLimitMb { get; set; }
+    /// <summary>Percentage of a data limit at which a warning is sent; 0 = only alert at 100%.</summary>
+    public int DataWarningPercent { get; set; } = 80;
+    /// <summary>Day of the month on which the monthly data plan starts (1-28).</summary>
+    public int DataResetDay { get; set; } = 1;
+    /// <summary>Count only internet traffic toward data limits.</summary>
+    public bool DataExcludeLan { get; set; }
     public bool AlertDnsBypass { get; set; } = true;
     /// <summary>Block lists written to the hosts file.</summary>
     public bool BlockAds { get; set; }
@@ -367,6 +383,8 @@ public sealed class DataUsageInfo
 {
     public long Today { get; set; }
     public long Month { get; set; }
+    public long DayResets { get; set; }
+    public long MonthResets { get; set; }
 }
 
 [JsonSourceGenerationOptions(

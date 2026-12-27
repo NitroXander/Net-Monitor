@@ -40,6 +40,10 @@ public sealed class WorldMap : FrameworkElement
     private bool _dragged;
 
     public event Action<string?>? CountryClicked;
+    public event Action<string>? ZoomHintChanged;
+
+    private void NotifyZoom() => ZoomHintChanged?.Invoke(
+        _zoom > 1 ? $"{_zoom:0.#}\u00D7  \u00B7  drag to move  \u00B7  double-click to reset" : "Scroll to zoom");
 
     public WorldMap()
     {
@@ -105,6 +109,7 @@ public sealed class WorldMap : FrameworkElement
         {
             _zoom = 1;
             _center = new Point(0.5, 0.5);
+            NotifyZoom();
             _dragStart = null;
             InvalidateVisual();
             return;
@@ -146,6 +151,7 @@ public sealed class WorldMap : FrameworkElement
         _center = new Point((size.Width / 2 - (mouse.X - anchor.X * width)) / width,
                             (size.Height / 2 - (mouse.Y - anchor.Y * height)) / height);
         ClampCenter();
+        NotifyZoom();
         InvalidateVisual();
     }
 
@@ -219,10 +225,6 @@ public sealed class WorldMap : FrameworkElement
 
         if (home is { } you)
             DrawHome(dc, you, place!, palette);
-
-        var hint = Text(_zoom > 1 ? $"{_zoom:0.#}\u00D7  \u00B7  drag to move  \u00B7  double-click to reset" : "Scroll to zoom",
-            11, palette.SubText, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        dc.DrawText(hint, new Point(10, size.Height - hint.Height - 8));
 
         if (hovered is { } hit && !_dragged)
             DrawTooltip(dc, hit.Bubble, hit.Center, hit.Radius, size, palette);

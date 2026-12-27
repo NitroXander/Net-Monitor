@@ -4,7 +4,12 @@ using Microsoft.Win32;
 
 namespace NetMonitor.App.Infrastructure;
 
-public sealed record HardwareSample(double Cpu, double MemoryUsed, double MemoryTotal, double DiskRead, double DiskWrite, double Gpu, double GpuMemory);
+public sealed record GpuSample(double Usage, double Memory, double SharedMemory);
+
+public sealed record HardwareSample(double Cpu, double MemoryUsed, double MemoryTotal, double DiskRead, double DiskWrite, double Gpu, double GpuMemory)
+{
+    public IReadOnlyDictionary<string, GpuSample> Gpus { get; init; } = new Dictionary<string, GpuSample>();
+}
 
 /// <summary>Samples CPU, memory, disk and GPU once a second while someone is watching, keeping the last five minutes.</summary>
 public static class HardwareMonitor
@@ -22,7 +27,10 @@ public static class HardwareMonitor
 
     public static string CpuName { get; } = Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString", null) is string cpu
         ? cpu.Trim() : "Processor";
-    public static string GpuName { get; } = FindGpuName();
+    private static List<GpuAdapter> _gpus = GpuAdapters.Enumerate();
+    private static int _gpuRefreshTicks;
+    public static IReadOnlyList<GpuAdapter> Gpus => _gpus;
+    public static string GpuName => _gpus.Count > 0 ? string.Join(", ", _gpus.Select(g => g.Name)) : "Graphics";
 
     static HardwareMonitor() => _timer.Tick += (_, _) => Sample();
 
@@ -31,6 +39,7 @@ public static class HardwareMonitor
         if (_users++ > 0)
             return;
         _pdh ??= Pdh.TryOpen();
+        RefreshGpus();
         _pdh?.Collect();
         CpuTimes();
         _timer.Start();
@@ -50,14 +59,24 @@ public static class HardwareMonitor
         var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
         GlobalMemoryStatusEx(ref memory);
         _pdh?.Collect();
+        // External GPUs can be connected later, and a laptop's discrete GPU can wake up.
+        if (++_gpuRefreshTicks >= 10)
+        {
+            _gpuRefreshTicks = 0;
+            RefreshGpus();
+        }
+        var gpus = ReadGpus();
         var sample = new HardwareSample(
             cpu,
             memory.TotalPhys - memory.AvailPhys,
             memory.TotalPhys,
             _pdh?.DiskRead() ?? 0,
             _pdh?.DiskWrite() ?? 0,
-            Math.Min(100, _pdh?.Gpu() ?? 0),
-            _pdh?.GpuMemory() ?? 0);
+            gpus.Count > 0 ? gpus.Values.Max(g => g.Usage) : 0,
+            gpus.Values.Sum(g => g.Memory))
+        {
+            Gpus = gpus,
+        };
         _history.Add(sample);
         if (_history.Count > Capacity)
             _history.RemoveAt(0);
@@ -77,24 +96,64 @@ public static class HardwareMonitor
         return Math.Clamp(usage, 0, 100);
     }
 
-    private static string FindGpuName()
+    private static void RefreshGpus()
     {
-        const string displayClass = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
-        try
+        var current = GpuAdapters.Enumerate();
+        if (!current.SequenceEqual(_gpus))
+            _gpus = current;
+    }
+
+    private static Dictionary<string, GpuSample> ReadGpus()
+    {
+        var engines = new Dictionary<string, Dictionary<string, double>>();
+        var dedicated = new Dictionary<string, double>();
+        var shared = new Dictionary<string, double>();
+        if (_pdh is not null)
         {
-            using var key = Registry.LocalMachine.OpenSubKey(displayClass);
-            foreach (var name in key?.GetSubKeyNames() ?? [])
+            foreach (var (name, value) in _pdh.GpuEngines())
             {
-                using var adapter = key!.OpenSubKey(name);
-                if (adapter?.GetValue("DriverDesc") is string desc && !desc.Contains("Basic", StringComparison.OrdinalIgnoreCase)
-                    && !desc.Contains("Virtual", StringComparison.OrdinalIgnoreCase))
-                    return desc;
+                if (!GpuAdapters.TryParse(name, out var id, out var engine))
+                    continue;
+                if (!engines.TryGetValue(id, out var byEngine))
+                    engines[id] = byEngine = new Dictionary<string, double>();
+                byEngine[engine] = byEngine.GetValueOrDefault(engine) + value;
+            }
+            foreach (var (name, value) in _pdh.GpuDedicated())
+                if (GpuAdapters.TryParse(name, out var id, out _))
+                    dedicated[id] = dedicated.GetValueOrDefault(id) + value;
+            foreach (var (name, value) in _pdh.GpuShared())
+                if (GpuAdapters.TryParse(name, out var id, out _))
+                    shared[id] = shared.GetValueOrDefault(id) + value;
+        }
+
+        // Registry fallback has no LUIDs; pair its entries with the adapters reported by the counters.
+        if (_gpus.Any(g => g.Id.StartsWith("registry_", StringComparison.Ordinal)))
+        {
+            var ids = engines.Keys.Concat(dedicated.Keys).Distinct().OrderBy(id => id, StringComparer.Ordinal).ToList();
+            if (ids.Count > 0)
+            {
+                var mapped = new List<GpuAdapter>();
+                for (var i = 0; i < Math.Max(ids.Count, _gpus.Count); i++)
+                {
+                    if (i < ids.Count && i < _gpus.Count)
+                        mapped.Add(_gpus[i] with { Id = ids[i] });
+                    else if (i < ids.Count)
+                        mapped.Add(new GpuAdapter(ids[i], $"Graphics {i + 1}", 0, 0));
+                    else
+                        mapped.Add(_gpus[i]);
+                }
+                _gpus = mapped;
             }
         }
-        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException)
+
+        var result = new Dictionary<string, GpuSample>();
+        foreach (var gpu in _gpus)
         {
+            // Like Task Manager: add up all processes on each engine, then report the busiest engine.
+            var usage = engines.TryGetValue(gpu.Id, out var byEngine) && byEngine.Count > 0 ? byEngine.Values.Max() : 0;
+            result[gpu.Id] = new GpuSample(Math.Clamp(usage, 0, 100), dedicated.GetValueOrDefault(gpu.Id), shared.GetValueOrDefault(gpu.Id));
         }
-        return "Graphics";
+        return result;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -125,15 +184,16 @@ public static class HardwareMonitor
         private const uint MoreData = 0x800007D2;
 
         private readonly IntPtr _query;
-        private readonly IntPtr _read, _write, _gpu, _gpuMemory;
+        private readonly IntPtr _read, _write, _gpu, _gpuMemory, _gpuShared;
 
         private Pdh(IntPtr query)
         {
             _query = query;
             _read = Add(@"\PhysicalDisk(_Total)\Disk Read Bytes/sec");
             _write = Add(@"\PhysicalDisk(_Total)\Disk Write Bytes/sec");
-            _gpu = Add(@"\GPU Engine(*engtype_3D)\Utilization Percentage");
+            _gpu = Add(@"\GPU Engine(*)\Utilization Percentage");
             _gpuMemory = Add(@"\GPU Adapter Memory(*)\Dedicated Usage");
+            _gpuShared = Add(@"\GPU Adapter Memory(*)\Shared Usage");
         }
 
         public static Pdh? TryOpen() => PdhOpenQuery(null, IntPtr.Zero, out var query) == 0 ? new Pdh(query) : null;
@@ -144,8 +204,9 @@ public static class HardwareMonitor
 
         public double DiskRead() => Single(_read);
         public double DiskWrite() => Single(_write);
-        public double Gpu() => Sum(_gpu);
-        public double GpuMemory() => Sum(_gpuMemory);
+        public List<(string Name, double Value)> GpuEngines() => Read(_gpu);
+        public List<(string Name, double Value)> GpuDedicated() => Read(_gpuMemory);
+        public List<(string Name, double Value)> GpuShared() => Read(_gpuShared);
 
         private static double Single(IntPtr counter)
         {
@@ -154,27 +215,27 @@ public static class HardwareMonitor
             return value.Value;
         }
 
-        private static double Sum(IntPtr counter)
+        private static List<(string Name, double Value)> Read(IntPtr counter)
         {
+            var result = new List<(string, double)>();
             if (counter == IntPtr.Zero)
-                return 0;
+                return result;
             uint size = 0;
             if (PdhGetFormattedCounterArray(counter, FormatDouble | FormatNoCap100, ref size, out _, IntPtr.Zero) != MoreData || size == 0)
-                return 0;
+                return result;
             var buffer = Marshal.AllocHGlobal((int)size);
             try
             {
                 if (PdhGetFormattedCounterArray(counter, FormatDouble | FormatNoCap100, ref size, out var count, buffer) != 0)
-                    return 0;
+                    return result;
                 var itemSize = Marshal.SizeOf<CounterItem>();
-                var total = 0.0;
                 for (var i = 0; i < count; i++)
                 {
                     var item = Marshal.PtrToStructure<CounterItem>(buffer + i * itemSize);
-                    if (item.Value.Status == 0)
-                        total += item.Value.Value;
+                    if (item.Value.Status is 0 or 1 && item.Name != IntPtr.Zero && double.IsFinite(item.Value.Value))
+                        result.Add((Marshal.PtrToStringUni(item.Name) ?? "", item.Value.Value));
                 }
-                return total;
+                return result;
             }
             finally
             {

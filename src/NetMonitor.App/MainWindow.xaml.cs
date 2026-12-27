@@ -106,6 +106,7 @@ public partial class MainWindow : Window
         }
         menu.Items.Add(themes);
         menu.Items.Add(Item("Settings", "\uE713", () => SettingsWindow.Show(this)));
+        menu.Items.Add(Item("Check for updates", "\uE895", () => UpdateDialog.ShowCheck(this)));
         var snooze = Item(AlertState.Snoozed ? $"Snooze alerts (until {AlertState.SnoozedUntil:t})" : "Snooze alerts for 1 hour", "\uE708", () =>
             AlertState.SnoozedUntil = AlertState.Snoozed ? default : DateTime.Now.AddHours(1));
         snooze.IsChecked = AlertState.Snoozed;

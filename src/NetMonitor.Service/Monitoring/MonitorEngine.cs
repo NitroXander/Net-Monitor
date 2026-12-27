@@ -172,17 +172,53 @@ internal sealed class MonitorEngine : IDisposable
         Interlocked.Exchange(ref _idleReportedAt, ByteFormat.UnixNow());
     }
 
-    /// <summary>Traffic so far today and this month, local time.</summary>
-    public DataUsageInfo DataUsage()
+    private readonly Lock _planLock = new();
+    private readonly Lock _limitLock = new();
+    private long _planBytes, _planLan;
+    private string? _planDay;
+    private volatile bool _limitCheckRequested;
+
+    private static string DayKey(DateTime day) => day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static DateTime CycleStart(DateTime today, int resetDay)
     {
-        var (dayStart, monthStart) = PeriodStarts();
-        var nowMinute = ByteFormat.UnixNow() / 60 + 1;
-        return new DataUsageInfo
-        {
-            Today = _store.TotalBytes(dayStart / 60, nowMinute),
-            Month = _store.TotalBytes(monthStart / 60, nowMinute),
-        };
+        resetDay = Math.Clamp(resetDay, 1, 28);
+        var start = new DateTime(today.Year, today.Month, resetDay);
+        return today.Date >= start ? start : start.AddMonths(-1);
     }
+
+    /// <summary>Traffic so far today and this billing month, local time, including traffic not yet written to disk.</summary>
+    public DataUsageInfo DataUsage() => DataUsage(Settings, out _, out _);
+
+    private DataUsageInfo DataUsage(ServiceSettings settings, out string dayKey, out string cycleKey)
+    {
+        var today = DateTime.Now.Date;
+        var cycle = CycleStart(today, settings.DataResetDay);
+        dayKey = DayKey(today);
+        cycleKey = DayKey(cycle);
+        lock (_planLock)
+        {
+            var day = _store.PlanUsage(dayKey, dayKey, settings.DataExcludeLan);
+            var month = _store.PlanUsage(cycleKey, dayKey, settings.DataExcludeLan);
+            var pending = settings.DataExcludeLan ? _planBytes - _planLan : _planBytes;
+            if (_planDay == dayKey)
+                day += pending;
+            if (_planDay is not null && string.CompareOrdinal(_planDay, cycleKey) >= 0 && string.CompareOrdinal(_planDay, dayKey) <= 0)
+                month += pending;
+            var nextDay = today.AddDays(1);
+            var nextCycle = cycle.AddMonths(1);
+            return new DataUsageInfo
+            {
+                Today = day,
+                Month = month,
+                DayResets = new DateTimeOffset(nextDay, TimeZoneInfo.Local.GetUtcOffset(nextDay)).ToUnixTimeSeconds(),
+                MonthResets = new DateTimeOffset(nextCycle, TimeZoneInfo.Local.GetUtcOffset(nextCycle)).ToUnixTimeSeconds(),
+            };
+        }
+    }
+
+    /// <summary>Checks the data limits now, after the user changed them.</summary>
+    public void RequestDataLimitCheck() => _limitCheckRequested = true;
 
     private static (long DayStart, long MonthStart) PeriodStarts()
     {
@@ -232,7 +268,7 @@ internal sealed class MonitorEngine : IDisposable
             _seenThisSession.Clear();
         }
 
-        long totalIn = 0, totalOut = 0;
+        long totalIn = 0, totalOut = 0, totalLan = 0;
         var incognito = Incognito;
         foreach (var (flow, counter) in flows)
         {
@@ -241,6 +277,8 @@ internal sealed class MonitorEngine : IDisposable
             var hostId = EnsureHost(flow);
             totalIn += counter.In;
             totalOut += counter.Out;
+            if (IsLocalFlow(flow))
+                totalLan += counter.In + counter.Out;
             if (app.Path is not null && _seenThisSession.Add(app.Key))
                 AppSeen?.Invoke(app.Key);
             if (flow.LocalPort == 3389)
@@ -268,6 +306,19 @@ internal sealed class MonitorEngine : IDisposable
         flows.Clear();
         _spare = flows;
 
+        if (totalIn + totalOut > 0)
+        {
+            lock (_planLock)
+            {
+                var day = DayKey(DateTimeOffset.FromUnixTimeSeconds(minute * 60).ToLocalTime().DateTime);
+                if (_planDay is not null && _planDay != day)
+                    FlushPlan();
+                _planDay = day;
+                _planBytes += totalIn + totalOut;
+                _planLan += totalLan;
+            }
+        }
+
         var sample = new LiveSample { Time = now, In = totalIn, Out = totalOut, Apps = [.. _tickApps.Values] };
         _tickApps.Clear();
         lock (_ringLock)
@@ -283,10 +334,26 @@ internal sealed class MonitorEngine : IDisposable
         if (++_ticksSinceFlush >= FlushEverySeconds)
             Flush();
 
+        // Data limits are checked on their own, so a failure in other housekeeping can't suppress the notification.
+        try
+        {
+            if (_limitCheckRequested || now - _lastLimitCheck >= 5 || now < _lastLimitCheck)
+            {
+                _limitCheckRequested = false;
+                _lastLimitCheck = now;
+                CheckDataLimits();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Data limit check failed", ex);
+        }
+
         if (now - _lastPrune > 3600)
         {
             _lastPrune = now;
             _store.Prune(now - Math.Max(1, Settings.RetentionDays) * 86400L);
+            _store.PrunePlanUsage(DayKey(DateTime.Now.AddDays(-70)));
         }
 
         if (now - _lastExpire >= 10)
@@ -297,7 +364,7 @@ internal sealed class MonitorEngine : IDisposable
 
         ApplyDnsUpdates();
         CheckIdleUpload(now);
-        if (now - _lastLimitCheck >= 60 || now - _lastBaselineCheck >= 300)
+        if (now - _lastBaselineCheck >= 300)
             StartPeriodicChecks(now);
     }
 
@@ -359,18 +426,13 @@ internal sealed class MonitorEngine : IDisposable
     {
         if (Interlocked.Exchange(ref _checking, 1) == 1)
             return;
-        var limits = now - _lastLimitCheck >= 60;
         var baselines = now - _lastBaselineCheck >= 300;
-        if (limits)
-            _lastLimitCheck = now;
         if (baselines)
             _lastBaselineCheck = now;
         _ = Task.Run(() =>
         {
             try
             {
-                if (limits)
-                    CheckDataLimits();
                 if (baselines && Settings.AlertUnusualTraffic)
                     CheckUnusualTraffic(now);
             }
@@ -387,32 +449,49 @@ internal sealed class MonitorEngine : IDisposable
 
     private void CheckDataLimits()
     {
-        var settings = Settings;
-        if (settings.DailyLimitMb <= 0 && settings.MonthlyLimitMb <= 0)
-            return;
-        var usage = DataUsage();
-        var today = DateTime.Now;
-        Check("day", today.ToString("yyyy-MM-dd"), "today's", usage.Today, settings.DailyLimitMb);
-        Check("month", today.ToString("yyyy-MM"), "this month's", usage.Month, settings.MonthlyLimitMb);
-
-        void Check(string kind, string period, string label, long used, long limitMb)
+        lock (_limitLock)
         {
-            if (limitMb <= 0)
+            var settings = Settings;
+            if (settings.DailyLimitMb <= 0 && settings.MonthlyLimitMb <= 0)
                 return;
-            var limit = limitMb * 1024 * 1024;
-            var level = used >= limit ? 100 : used >= limit * 8 / 10 ? 80 : 0;
-            if (level == 0)
-                return;
-            var state = $"{period}:{level}";
-            var previous = _store.GetState("limit." + kind);
-            if (previous is not null && previous.StartsWith(period + ":", StringComparison.Ordinal) &&
-                int.TryParse(previous[(period.Length + 1)..], out var reached) && reached >= level)
-                return;
-            _store.SetState("limit." + kind, state);
-            var title = level == 100
-                ? $"You have reached {label} data limit ({ByteFormat.Size(limit)})"
-                : $"You have used 80% of {label} data limit";
-            _store.AddAlert(AlertKinds.DataLimit, title, $"{ByteFormat.Size(used)} of {ByteFormat.Size(limit)} used.", null);
+            var usage = DataUsage(settings, out var day, out var cycle);
+            Check("day", day, "today's", usage.Today, settings.DailyLimitMb);
+            Check("month", cycle, "this month's", usage.Month, settings.MonthlyLimitMb);
+
+            void Check(string kind, string period, string label, long used, long limitMb)
+            {
+                if (limitMb <= 0)
+                    return;
+                var limit = limitMb * 1024 * 1024;
+                var warning = settings.DataWarningPercent;
+                var level = used >= limit ? 100 : warning is > 0 and < 100 && used >= limit * warning / 100 ? warning : 0;
+                if (level == 0)
+                    return;
+
+                // State: period:level:limit:warning. Older versions stored only period:level.
+                var previous = _store.GetState("limit." + kind);
+                if (previous is not null)
+                {
+                    var parts = previous.Split(':');
+                    var samePeriod = parts.Length >= 2 && (parts[0] == period ||
+                        (kind == "month" && parts.Length == 2 && settings.DataResetDay == 1 && parts[0] == DateTime.Now.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture)));
+                    var sameLimit = parts.Length < 3 || parts[2] == limitMb.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (samePeriod && sameLimit && int.TryParse(parts[1], out var reached))
+                    {
+                        var sameWarning = parts.Length < 4 || parts[3] == warning.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        if (reached >= 100 || (level < 100 && sameWarning && reached >= level))
+                            return;
+                    }
+                }
+
+                var title = level == 100
+                    ? $"You have reached {label} data limit ({ByteFormat.Size(limit)})"
+                    : $"You have used {level}% of {label} data limit";
+                _store.AddAlert(AlertKinds.DataLimit, title, $"{ByteFormat.Size(used)} of {ByteFormat.Size(limit)} used.", null);
+                _store.SetState("limit." + kind, string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"{period}:{level}:{limitMb}:{warning}"));
+                Log.Info($"Data limit alert: {kind}, {level}%");
+            }
         }
     }
 
@@ -433,9 +512,34 @@ internal sealed class MonitorEngine : IDisposable
         }
     }
 
+    private readonly Dictionary<(ulong, ulong), bool> _localAddresses = new();
+
+    private bool IsLocalFlow(FlowKey flow)
+    {
+        if (_localAddresses.TryGetValue(flow.Address, out var local))
+            return local;
+        if (_localAddresses.Count > 100_000)
+            _localAddresses.Clear();
+        local = GeoIpDatabase.IsLocal(TrafficAggregator.ToAddress(flow.AddrHi, flow.AddrLo));
+        _localAddresses[flow.Address] = local;
+        return local;
+    }
+
+    /// <summary>Caller holds <see cref="_planLock"/>.</summary>
+    private void FlushPlan()
+    {
+        if (_planDay is null || _planBytes == 0)
+            return;
+        _store.AddPlanUsage(_planDay, _planBytes, _planLan);
+        _planBytes = 0;
+        _planLan = 0;
+    }
+
     private void Flush()
     {
         _ticksSinceFlush = 0;
+        lock (_planLock)
+            FlushPlan();
         if (_networkIn + _networkOut > 0 && CurrentNetwork?.Invoke() is { } network)
         {
             _store.AddNetworkUsage(network.Id, network.Name, PeriodStarts().DayStart, _networkIn, _networkOut);

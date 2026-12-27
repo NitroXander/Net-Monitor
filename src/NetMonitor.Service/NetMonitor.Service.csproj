@@ -31,4 +31,11 @@
     <ProjectReference Include="..\NetMonitor.Core\NetMonitor.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- WinDivert 2.2.2 (LGPL-3.0 / GPL-2.0): delays packets to enforce per-app speed limits. -->
+    <None Include="..\..\third_party\WinDivert\WinDivert.dll" Link="WinDivert.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\..\third_party\WinDivert\WinDivert64.sys" Link="WinDivert64.sys" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\..\third_party\WinDivert\LICENSE" Link="WinDivert-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
 </Project>

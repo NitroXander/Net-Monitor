@@ -32,7 +32,19 @@ public partial class SettingsWindow : Window
     private SettingsWindow()
     {
         InitializeComponent();
-        _statusTimer.Tick += async (_, _) => await RefreshProtectionAsync();
+        _statusTimer.Tick += async (_, _) =>
+        {
+            await RefreshProtectionAsync();
+            if (DataPlanPage.Visibility == Visibility.Visible && _settings is not null)
+            {
+                var response = await App.Service.SendAsync(new Request { Op = Ops.DataUsage });
+                if (response.DataUsage is { } usage)
+                {
+                    _dataUsage = usage;
+                    ShowDataPlan();
+                }
+            }
+        };
         CountryPicker.ItemsSource = WorldData.Countries
             .Where(c => c.Key.Length == 2)
             .Select(c => new CountryItem(c.Key, c.Value.Name))
@@ -45,6 +57,11 @@ public partial class SettingsWindow : Window
         TransparencyText.Text = $"{ThemeManager.Transparency}%";
         ShowLocation.IsChecked = HomeLocation.Enabled;
         StartWithWindows.IsChecked = StartupEntry.Enabled;
+        var updateFrequency = UpdateChecker.Frequency.ToString();
+        UpdateFrequencyBox.SelectedItem = UpdateFrequencyBox.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == updateFrequency);
+        ShowUpdates();
+        UpdateChecker.Changed += ShowUpdates;
+        Closed += (_, _) => UpdateChecker.Changed -= ShowUpdates;
         AboutText.Text = $"NetMonitor {typeof(App).Assembly.GetName().Version?.ToString(3)}: an open-source network monitor and firewall for Windows.\n" +
                          $".NET {Environment.Version}, UI memory: {Environment.WorkingSet / 1048576} MB";
         ThemeManager.ApplyWindowEffects(this);
@@ -107,7 +124,7 @@ public partial class SettingsWindow : Window
         var pages = new Dictionary<string, FrameworkElement>
         {
             ["General"] = GeneralPage, ["Appearance"] = AppearancePage, ["Alerts"] = AlertsPage, ["Protect"] = ProtectPage,
-            ["DataPlan"] = DataPlanPage, ["Service"] = ServicePage, [AboutPage] = AboutPanel,
+            ["DataPlan"] = DataPlanPage, ["Service"] = ServicePage, ["Updates"] = UpdatesPage, [AboutPage] = AboutPanel,
         };
         foreach (var (name, element) in pages)
             element.Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
@@ -122,7 +139,7 @@ public partial class SettingsWindow : Window
         foreach (var control in new Control[]
                  {
                      AlertNewApp, AlertIdleUpload, AlertUnusual, AlertSystemChanges, AlertDnsBypass, Retention,
-                     DailyLimit, MonthlyLimit, BlockAds, BlockMalware, BlockedDomainsBox, CountryPicker, AddCountryButton,
+                     DailyEnabled, MonthlyEnabled, DataWarning, DataResetDay, DataExcludeLan, BlockAds, BlockMalware, BlockedDomainsBox, CountryPicker, AddCountryButton,
                      AlertNewDevice, AlertNetworkChanges, AlertAppChanges, LogBlocked, VirusTotalKey, RemoveVirusTotalKey, VirusTotalAuto,
                      SetPasswordButton, RemovePasswordButton,
                  })
@@ -153,8 +170,7 @@ public partial class SettingsWindow : Window
         Retention.SelectedItem = Retention.Items.Cast<ComboBoxItem>()
             .OrderBy(i => Math.Abs(int.Parse((string)i.Tag) - _settings.RetentionDays))
             .First();
-        DailyLimit.Text = FormatGb(_settings.DailyLimitMb);
-        MonthlyLimit.Text = FormatGb(_settings.MonthlyLimitMb);
+        LoadDataPlan(_settings);
         await RefreshDataUsageAsync();
         await RefreshProtectionAsync();
         _statusTimer.Start();
@@ -191,13 +207,9 @@ public partial class SettingsWindow : Window
         var response = await App.Service.SendAsync(new Request { Op = Ops.DataUsage });
         if (response.DataUsage is not { } usage || _settings is null)
             return;
-        TodayUsage.Text = Describe("Today", usage.Today, _settings.DailyLimitMb);
-        MonthUsage.Text = Describe("This month", usage.Month, _settings.MonthlyLimitMb);
+        _dataUsage = usage;
+        ShowDataPlan();
         await RefreshNetworkUsageAsync();
-
-        static string Describe(string label, long used, long limitMb) => limitMb > 0
-            ? $"{label}: {ByteFormat.Size(used)} of {ByteFormat.Size(limitMb * 1024 * 1024)} ({Math.Min(999, used * 100 / (limitMb * 1024 * 1024))}%)"
-            : $"{label}: {ByteFormat.Size(used)}";
     }
 
     public sealed record NetworkUsageItem(string Name, string InText, string OutText, string TotalText, Visibility CurrentVisibility);
@@ -246,18 +258,143 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private static string FormatGb(long megabytes) =>
-        megabytes <= 0 ? "" : (megabytes / 1024.0).ToString("0.##", System.Globalization.CultureInfo.CurrentCulture);
+    private DataUsageInfo? _dataUsage;
+    private bool _loadingPlan;
+    private int _dailyUnit = 1024, _monthlyUnit = 1024;
 
-    private static bool TryParseGb(string text, out long megabytes)
+    private void LoadDataPlan(ServiceSettings settings)
+    {
+        _loadingPlan = true;
+        try
+        {
+            Load(settings.DailyLimitMb, DailyEnabled, DailyLimit, DailyUnit, ref _dailyUnit);
+            Load(settings.MonthlyLimitMb, MonthlyEnabled, MonthlyLimit, MonthlyUnit, ref _monthlyUnit);
+            DataWarning.SelectedItem = DataWarning.Items.Cast<ComboBoxItem>()
+                .FirstOrDefault(i => (string)i.Tag == settings.DataWarningPercent.ToString());
+            if (DataWarning.SelectedItem is null)
+            {
+                var custom = new ComboBoxItem { Content = $"{settings.DataWarningPercent}% of the limit", Tag = settings.DataWarningPercent.ToString() };
+                DataWarning.Items.Add(custom);
+                DataWarning.SelectedItem = custom;
+            }
+            if (DataResetDay.Items.Count == 0)
+            {
+                for (var day = 1; day <= 28; day++)
+                    DataResetDay.Items.Add(new ComboBoxItem { Content = day == 1 ? "Day 1 (calendar month)" : $"Day {day}", Tag = day });
+            }
+            DataResetDay.SelectedIndex = Math.Clamp(settings.DataResetDay, 1, 28) - 1;
+            DataExcludeLan.IsChecked = settings.DataExcludeLan;
+        }
+        finally
+        {
+            _loadingPlan = false;
+        }
+        UpdatePlanInputs();
+
+        static void Load(long mb, CheckBox enabled, TextBox box, ComboBox unit, ref int currentUnit)
+        {
+            currentUnit = mb > 0 && mb < 1024 ? 1 : 1024;
+            unit.SelectedIndex = currentUnit == 1 ? 0 : 1;
+            enabled.IsChecked = mb > 0;
+            box.Text = mb <= 0 ? "" : (mb / (double)currentUnit).ToString("0.########", System.Globalization.CultureInfo.CurrentCulture);
+        }
+    }
+
+    private void Plan_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingPlan || DailyLimit is null || MonthlyLimit is null || DailyUnit is null || MonthlyUnit is null ||
+            DailyProgress is null || MonthlyProgress is null)
+            return;
+        UpdatePlanInputs();
+        ShowDataPlan();
+    }
+
+    private void UpdatePlanInputs()
+    {
+        var connected = _settings is not null;
+        DailyLimit.IsEnabled = DailyUnit.IsEnabled = connected && DailyEnabled.IsChecked == true;
+        MonthlyLimit.IsEnabled = MonthlyUnit.IsEnabled = connected && MonthlyEnabled.IsChecked == true;
+    }
+
+    private void DailyUnit_Changed(object sender, SelectionChangedEventArgs e) => ChangeUnit(DailyLimit, DailyUnit, ref _dailyUnit);
+    private void MonthlyUnit_Changed(object sender, SelectionChangedEventArgs e) => ChangeUnit(MonthlyLimit, MonthlyUnit, ref _monthlyUnit);
+
+    private void ChangeUnit(TextBox box, ComboBox unit, ref int current)
+    {
+        if (unit?.SelectedItem is not ComboBoxItem { Tag: string tag } || box is null)
+            return;
+        var next = int.Parse(tag);
+        if (!_loadingPlan && next != current && TryNumber(box.Text, out var value))
+        {
+            var converted = value * current / next;
+            _loadingPlan = true;
+            box.Text = converted.ToString("0.########", System.Globalization.CultureInfo.CurrentCulture);
+            _loadingPlan = false;
+        }
+        current = next;
+        if (!_loadingPlan)
+            ShowDataPlan();
+    }
+
+    private static bool TryNumber(string text, out double value)
+    {
+        text = text.Trim();
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        const System.Globalization.NumberStyles style = System.Globalization.NumberStyles.AllowDecimalPoint | System.Globalization.NumberStyles.AllowLeadingSign;
+        if (!double.TryParse(text, style, culture, out value) &&
+            !double.TryParse(text, style, System.Globalization.CultureInfo.InvariantCulture, out value))
+            return false;
+        return double.IsFinite(value);
+    }
+
+    private static bool TryPlanLimit(CheckBox enabled, TextBox box, int unit, out long megabytes)
     {
         megabytes = 0;
-        if (string.IsNullOrWhiteSpace(text))
+        if (enabled.IsChecked != true)
             return true;
-        if (!double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var gb) || gb < 0 || gb > 100_000)
+        if (!TryNumber(box.Text, out var value) || value <= 0 || value * unit > 100_000_000)
             return false;
-        megabytes = (long)Math.Round(gb * 1024);
-        return true;
+        megabytes = (long)Math.Round(value * unit);
+        return megabytes >= 1;
+    }
+
+    private void ShowDataPlan()
+    {
+        if (_dataUsage is not { } usage || DailyProgress is null || MonthlyProgress is null ||
+            DailyRemaining is null || MonthlyRemaining is null || TodayUsage is null || MonthUsage is null)
+            return;
+        TryPlanLimit(DailyEnabled, DailyLimit, _dailyUnit, out var daily);
+        TryPlanLimit(MonthlyEnabled, MonthlyLimit, _monthlyUnit, out var monthly);
+        Show(usage.Today, daily, TodayUsage, DailyRemaining, DailyProgress);
+        Show(usage.Month, monthly, MonthUsage, MonthlyRemaining, MonthlyProgress);
+        DayResetText.Text = usage.DayResets > 0 ? "Resets at midnight" : "";
+        MonthResetText.Text = usage.MonthResets > 0
+            ? "Resets " + DateTimeOffset.FromUnixTimeSeconds(usage.MonthResets).ToLocalTime().ToString("d MMM")
+            : "";
+
+        static void Show(long used, long limitMb, TextBlock text, TextBlock remaining, ProgressBar progress)
+        {
+            if (limitMb <= 0)
+            {
+                text.Text = $"{ByteFormat.Size(used)} used";
+                remaining.Text = "No limit";
+                progress.Value = 0;
+                progress.SetResourceReference(ForegroundProperty, "AccentBrush");
+                return;
+            }
+            var limit = limitMb * 1024 * 1024;
+            var percent = used * 100.0 / limit;
+            text.Text = $"{ByteFormat.Size(used)} of {ByteFormat.Size(limit)} used ({Math.Min(999, percent):0.#}%)";
+            remaining.Text = used >= limit ? $"{ByteFormat.Size(used - limit)} over limit" : $"{ByteFormat.Size(limit - used)} remaining";
+            progress.Value = Math.Clamp(percent, 0, 100);
+            progress.SetResourceReference(ForegroundProperty, percent >= 100 ? "DangerBrush" : percent >= 80 ? "InBrush" : "AccentBrush");
+        }
+    }
+
+    private void TestDataNotification_Click(object sender, RoutedEventArgs e)
+    {
+        var percent = DataWarning.SelectedItem is ComboBoxItem { Tag: string tag } && int.Parse(tag) is > 0 and var p ? p : 80;
+        App.Toasts.Show($"You have used {percent}% of today's data limit", "This is a test notification for your data plan.", null);
     }
 
     private async void Ok_Click(object sender, RoutedEventArgs e)
@@ -265,10 +402,11 @@ public partial class SettingsWindow : Window
         SaveError.Text = "";
         if (_settings is not null)
         {
-            if (!TryParseGb(DailyLimit.Text, out var daily) || !TryParseGb(MonthlyLimit.Text, out var monthly))
+            if (!TryPlanLimit(DailyEnabled, DailyLimit, _dailyUnit, out var daily) ||
+                !TryPlanLimit(MonthlyEnabled, MonthlyLimit, _monthlyUnit, out var monthly))
             {
                 SelectPage("DataPlan");
-                SaveError.Text = "Enter the data limits as a number of gigabytes, for example 2 or 1.5.";
+                SaveError.Text = "Enter a positive data limit of at least 1 MB, for example 500 MB or 1.5 GB.";
                 return;
             }
             _settings.AlertOnNewApp = AlertNewApp.IsChecked == true;
@@ -290,6 +428,11 @@ public partial class SettingsWindow : Window
             _settings.BlockedCountries = [.. _countries];
             _settings.DailyLimitMb = daily;
             _settings.MonthlyLimitMb = monthly;
+            if (DataWarning.SelectedItem is ComboBoxItem { Tag: string warning })
+                _settings.DataWarningPercent = int.Parse(warning);
+            if (DataResetDay.SelectedItem is ComboBoxItem { Tag: int resetDay })
+                _settings.DataResetDay = resetDay;
+            _settings.DataExcludeLan = DataExcludeLan.IsChecked == true;
             if (Retention.SelectedItem is ComboBoxItem { Tag: string days })
                 _settings.RetentionDays = int.Parse(days);
             OkButton.IsEnabled = false;
@@ -304,6 +447,16 @@ public partial class SettingsWindow : Window
             }
         }
 
+        if (UpdateFrequencyBox.SelectedItem is ComboBoxItem { Tag: string updateTag } &&
+            Enum.TryParse<UpdateFrequency>(updateTag, out var updateFrequency) && updateFrequency != UpdateChecker.Frequency)
+        {
+            if (UpdateChecker.SetFrequency(updateFrequency) is { } updateError)
+            {
+                SelectPage("Updates");
+                SaveError.Text = updateError;
+                return;
+            }
+        }
         if (StartupEntry.Enabled != (StartWithWindows.IsChecked == true))
             StartupEntry.Enabled = StartWithWindows.IsChecked == true;
         if (HomeLocation.Enabled != (ShowLocation.IsChecked == true))
@@ -347,6 +500,31 @@ public partial class SettingsWindow : Window
         var path = app?.Path ?? Environment.ProcessPath;
         App.Toasts.Show($"{app?.Name ?? "NetMonitor"} accessed the network for the first time", path ?? "", path);
     }
+
+    private void ShowUpdates()
+    {
+        UpdateCurrentVersion.Text = $"Current version: {UpdateChecker.CurrentVersionText}";
+        var result = UpdateChecker.LastResult;
+        UpdateStatusText.Text = UpdateChecker.IsChecking ? "Checking for updates…" : result?.Message ?? "";
+        UpdateStatusText.Visibility = UpdateStatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLastCheck.Text = UpdateChecker.LastCheck is { } last
+            ? $"Last successful check: {last.ToLocalTime():g}"
+            : "Not checked yet.";
+        CheckUpdatesButton.IsEnabled = !UpdateChecker.IsChecking;
+        ViewUpdateButton.Visibility = !UpdateChecker.IsChecking && result?.Status == UpdateStatus.Available
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        var result = await UpdateChecker.CheckAsync();
+        if (IsVisible && UpdatesPage.Visibility == Visibility.Visible)
+            UpdateChecker.MarkSeen(result);
+        ShowUpdates();
+    }
+
+    private void ViewUpdate_Click(object sender, RoutedEventArgs e) => UpdateChecker.OpenRelease(UpdateChecker.LastResult?.Url);
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
     {

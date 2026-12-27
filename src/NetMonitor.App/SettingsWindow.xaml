@@ -43,6 +43,32 @@
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Margin" Value="22,2,0,0" />
         </Style>
+        <Style x:Key="PlanCard" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Panel2Brush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="16" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+        </Style>
+        <Style x:Key="PlanProgress" TargetType="ProgressBar">
+            <Setter Property="Minimum" Value="0" />
+            <Setter Property="Maximum" Value="100" />
+            <Setter Property="Height" Value="8" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid>
+                            <Border x:Name="PART_Track" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource LineBrush}"
+                                    BorderThickness="1" CornerRadius="4" />
+                            <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="4"
+                                    HorizontalAlignment="Left" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="Option" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
             <Setter Property="Margin" Value="0,0,0,10" />
         </Style>
@@ -90,6 +116,7 @@
                 <ListBoxItem Content="Protect" Tag="Protect" />
                 <ListBoxItem Content="Data Plan" Tag="DataPlan" />
                 <ListBoxItem Content="Service" Tag="Service" />
+                <ListBoxItem Content="Updates" Tag="Updates" />
                 <ListBoxItem Content="About" Tag="About" />
             </ListBox>
         </Border>
@@ -225,30 +252,85 @@
                 <!-- Data plan -->
                 <StackPanel x:Name="DataPlanPage" Visibility="Collapsed">
                     <TextBlock Text="Data Plan" Style="{StaticResource PageTitle}" />
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,0,0,14"
+                               Text="Set how much data you want to use. NetMonitor counts downloads and uploads and notifies you before you reach a limit." />
+
+                    <Border Style="{StaticResource PlanCard}">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,12">
+                                <TextBlock x:Name="DayResetText" DockPanel.Dock="Right" Style="{StaticResource SubText}" VerticalAlignment="Center" />
+                                <CheckBox x:Name="DailyEnabled" Content="Daily limit" FontWeight="SemiBold" Margin="0" Checked="Plan_Changed" Unchecked="Plan_Changed" />
+                            </DockPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <TextBox x:Name="DailyLimit" Style="{StaticResource VisibleInput}" Width="150" TextChanged="Plan_Changed"
+                                         AutomationProperties.Name="Daily data limit" />
+                                <ComboBox x:Name="DailyUnit" Style="{StaticResource VisibleCombo}" Width="100" Margin="8,0,0,0"
+                                          SelectionChanged="DailyUnit_Changed" AutomationProperties.Name="Daily limit unit">
+                                    <ComboBoxItem Content="MB" Tag="1" />
+                                    <ComboBoxItem Content="GB" Tag="1024" IsSelected="True" />
+                                </ComboBox>
+                                <TextBlock Text="per day" Style="{StaticResource SubText}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                            </StackPanel>
+                            <ProgressBar x:Name="DailyProgress" Style="{StaticResource PlanProgress}" />
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock x:Name="DailyRemaining" DockPanel.Dock="Right" Style="{StaticResource SubText}" />
+                                <TextBlock x:Name="TodayUsage" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource PlanCard}">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,12">
+                                <TextBlock x:Name="MonthResetText" DockPanel.Dock="Right" Style="{StaticResource SubText}" VerticalAlignment="Center" />
+                                <CheckBox x:Name="MonthlyEnabled" Content="Monthly limit" FontWeight="SemiBold" Margin="0" Checked="Plan_Changed" Unchecked="Plan_Changed" />
+                            </DockPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <TextBox x:Name="MonthlyLimit" Style="{StaticResource VisibleInput}" Width="150" TextChanged="Plan_Changed"
+                                         AutomationProperties.Name="Monthly data limit" />
+                                <ComboBox x:Name="MonthlyUnit" Style="{StaticResource VisibleCombo}" Width="100" Margin="8,0,0,0"
+                                          SelectionChanged="MonthlyUnit_Changed" AutomationProperties.Name="Monthly limit unit">
+                                    <ComboBoxItem Content="MB" Tag="1" />
+                                    <ComboBoxItem Content="GB" Tag="1024" IsSelected="True" />
+                                </ComboBox>
+                                <TextBlock Text="per month" Style="{StaticResource SubText}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                            </StackPanel>
+                            <ProgressBar x:Name="MonthlyProgress" Style="{StaticResource PlanProgress}" />
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock x:Name="MonthlyRemaining" DockPanel.Dock="Right" Style="{StaticResource SubText}" />
+                                <TextBlock x:Name="MonthUsage" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="Notifications and counting" Style="{StaticResource Section}" Margin="0,6,0,10" />
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition />
+                            <ColumnDefinition Width="190" />
+                            <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
-                            <RowDefinition />
-                            <RowDefinition Height="10" />
-                            <RowDefinition />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock Text="Daily limit" VerticalAlignment="Center" Margin="0,0,12,0" />
-                        <TextBox x:Name="DailyLimit" Grid.Column="1" Width="80" Height="30" Padding="8,0" VerticalContentAlignment="Center" />
-                        <TextBlock Grid.Column="2" Text="GB" VerticalAlignment="Center" Margin="8,0,16,0" Style="{StaticResource SubText}" />
-                        <TextBlock x:Name="TodayUsage" Grid.Column="3" VerticalAlignment="Center" Style="{StaticResource SubText}" />
-                        <TextBlock Grid.Row="2" Text="Monthly limit" VerticalAlignment="Center" Margin="0,0,12,0" />
-                        <TextBox x:Name="MonthlyLimit" Grid.Row="2" Grid.Column="1" Width="80" Height="30" Padding="8,0" VerticalContentAlignment="Center" />
-                        <TextBlock Grid.Row="2" Grid.Column="2" Text="GB" VerticalAlignment="Center" Margin="8,0,16,0" Style="{StaticResource SubText}" />
-                        <TextBlock x:Name="MonthUsage" Grid.Row="2" Grid.Column="3" VerticalAlignment="Center" Style="{StaticResource SubText}" />
+                        <TextBlock Text="Warn me at" VerticalAlignment="Center" Margin="0,0,10,10" />
+                        <ComboBox x:Name="DataWarning" Grid.Column="1" Style="{StaticResource VisibleCombo}" Width="220"
+                                  HorizontalAlignment="Left" Margin="0,0,0,10">
+                            <ComboBoxItem Content="50% of the limit" Tag="50" />
+                            <ComboBoxItem Content="70% of the limit" Tag="70" />
+                            <ComboBoxItem Content="75% of the limit" Tag="75" />
+                            <ComboBoxItem Content="80% of the limit" Tag="80" IsSelected="True" />
+                            <ComboBoxItem Content="90% of the limit" Tag="90" />
+                            <ComboBoxItem Content="No early warning" Tag="0" />
+                        </ComboBox>
+                        <TextBlock Text="Monthly plan starts on" VerticalAlignment="Center" Margin="0,0,10,10" Grid.Row="1" />
+                        <ComboBox x:Name="DataResetDay" Grid.Row="1" Grid.Column="1" Style="{StaticResource VisibleCombo}" Width="220"
+                                  HorizontalAlignment="Left" Margin="0,0,0,10" MaxDropDownHeight="280" />
                     </Grid>
-                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,12,0,0"
-                               Text="Leave empty or 0 for no limit. You get an alert at 80% and at 100%. Counts all traffic (download and upload) in local time." />
-
+                    <CheckBox x:Name="DataExcludeLan" Style="{StaticResource Option}" Content="Count only internet traffic (exclude local network)" />
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap"
+                               Text="You always get a notification when a limit reaches 100%. Limits only notify you; they don't block traffic. Click OK to save." />
+                    <Button Content="Show test notification" HorizontalAlignment="Left" Margin="0,10,0,0" Click="TestDataNotification_Click" />
                     <DockPanel Margin="0,18,0,8">
                         <ComboBox x:Name="NetworkPeriod" DockPanel.Dock="Right" Width="150" SelectionChanged="NetworkPeriod_SelectionChanged">
                             <ComboBoxItem Content="Today" Tag="today" />
@@ -305,6 +387,37 @@
                     </StackPanel>
                 </StackPanel>
 
+                <!-- Updates -->
+                <StackPanel x:Name="UpdatesPage" Visibility="Collapsed">
+                    <TextBlock Text="Updates" Style="{StaticResource PageTitle}" />
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,0,0,18"
+                               Text="NetMonitor checks GitHub for new releases and notifies you when an update is available." />
+                    <TextBlock Text="Automatically check for updates" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <ComboBox x:Name="UpdateFrequencyBox" Style="{StaticResource VisibleCombo}" Width="240" HorizontalAlignment="Left"
+                              AutomationProperties.Name="Automatically check for updates">
+                        <ComboBoxItem Content="Daily" Tag="Daily" />
+                        <ComboBoxItem Content="Weekly" Tag="Weekly" />
+                        <ComboBoxItem Content="Monthly" Tag="Monthly" />
+                        <ComboBoxItem Content="Don't check for updates" Tag="Never" />
+                    </ComboBox>
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                               Text="Click OK to save. You can always check manually, even when automatic checks are turned off." />
+
+                    <Border Style="{StaticResource PlanCard}" Margin="0,20,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="UpdateCurrentVersion" FontWeight="SemiBold" />
+                            <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap" Margin="0,8,0,0" />
+                            <TextBlock x:Name="UpdateLastCheck" Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                            <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                <Button x:Name="CheckUpdatesButton" Content="Check for updates" Click="CheckUpdates_Click"
+                                        Background="{DynamicResource AccentBrush}" Foreground="White" />
+                                <Button x:Name="ViewUpdateButton" Content="View update" Margin="8,0,0,0" Visibility="Collapsed"
+                                        Background="{DynamicResource AccentBrush}" Foreground="White" Click="ViewUpdate_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
                 <!-- About -->
                 <StackPanel x:Name="AboutPanel" Visibility="Collapsed">
                     <TextBlock Text="About" Style="{StaticResource PageTitle}" />
@@ -318,7 +431,6 @@
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button x:Name="OkButton" Content="OK" MinWidth="90" IsDefault="True" Background="{DynamicResource AccentBrush}" Foreground="White" Click="Ok_Click" />
-                    <Button Content="Cancel" MinWidth="90" Margin="8,0,0,0" IsCancel="True" />
                 </StackPanel>
                 <TextBlock x:Name="SaveError" Foreground="{DynamicResource OutBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
             </DockPanel>

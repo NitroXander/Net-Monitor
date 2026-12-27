@@ -142,7 +142,7 @@
 
             <Button x:Name="RangeButton" Style="{StaticResource PillButton}" HorizontalAlignment="Right" Click="Range_Click" MinWidth="130">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock x:Name="RangeText" Text="5 Minutes" />
+                    <TextBlock x:Name="RangeText" Text="5 Minutes" MaxWidth="230" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" FontSize="10" Margin="10,1,0,0" Foreground="{DynamicResource SubTextBrush}" />
                 </StackPanel>
             </Button>
@@ -220,14 +220,22 @@
 
                 <Grid x:Name="MapPanel" Visibility="Collapsed">
                     <c:WorldMap x:Name="Map" />
-                    <TextBlock HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4,0,0,2" FontSize="11" Style="{StaticResource SubText}">
-                        <Hyperlink NavigateUri="https://db-ip.com" RequestNavigate="Link_RequestNavigate" Foreground="{DynamicResource SubTextBrush}">IP geolocation by DB-IP</Hyperlink>
-                        <Run Text="(CC BY 4.0)" />
-                    </TextBlock>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4,0,0,2">
+                        <TextBlock x:Name="MapZoomHint" Text="Scroll to zoom" FontSize="11" Style="{StaticResource SubText}" VerticalAlignment="Center" />
+                        <TextBlock Text="&#x00B7;" Style="{StaticResource SubText}" Margin="12,0" VerticalAlignment="Center" />
+                        <TextBlock FontSize="11" Style="{StaticResource SubText}" VerticalAlignment="Center">
+                            <Hyperlink NavigateUri="https://db-ip.com" RequestNavigate="Link_RequestNavigate" Foreground="{DynamicResource SubTextBrush}">IP geolocation by DB-IP</Hyperlink>
+                            <Run Text=" (CC BY 4.0)" />
+                        </TextBlock>
+                    </StackPanel>
                     <Border x:Name="CountryCard" Style="{StaticResource Card}" Padding="0,10,0,6" Width="290" HorizontalAlignment="Right"
                             VerticalAlignment="Stretch" Margin="0,0,0,24" Effect="{StaticResource SoftShadow}">
                         <DockPanel>
-                            <DockPanel DockPanel.Dock="Top" Margin="8,0,8,6">
+                            <DockPanel DockPanel.Dock="Top" Margin="8,0,8,6" x:Name="CountryHeader">
+                                <Button x:Name="CountryToggle" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Foreground="{DynamicResource SubTextBrush}"
+                                        Click="CountryToggle_Click" ToolTip="Collapse countries" AutomationProperties.Name="Collapse countries" VerticalAlignment="Center">
+                                    <TextBlock x:Name="CountryToggleIcon" Text="&#xE76C;" Style="{StaticResource Icon}" FontSize="11" Margin="6,2" />
+                                </Button>
                                 <Button x:Name="PanelBack" Style="{StaticResource LinkButton}" Foreground="{DynamicResource SubTextBrush}"
                                         Click="PanelBack_Click" ToolTip="All countries" Visibility="Collapsed">
                                     <TextBlock Text="&#xE72B;" Style="{StaticResource Icon}" FontSize="11" Margin="4,0" />
@@ -235,7 +243,7 @@
                                 <TextBlock x:Name="PanelTitle" Text="Countries" FontWeight="SemiBold" Margin="6,0,0,0" VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" />
                             </DockPanel>
-                            <Grid>
+                            <Grid x:Name="CountryBody">
                                 <ListBox x:Name="CountriesList" ItemTemplate="{StaticResource UsageCountryRow}" SelectionChanged="CountriesList_SelectionChanged" />
                                 <ListBox x:Name="CountryAppsList" ItemTemplate="{StaticResource UsageAppRow}" Visibility="Collapsed" />
                             </Grid>

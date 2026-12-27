@@ -13,12 +13,17 @@ Built to stay small: a native background service plus a tray UI that frees its m
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Status](https://img.shields.io/badge/status-early%20development-orange)
 
+<p><a href="https://github.com/NitroXander/Net-Monitor/releases/latest"><b>Download the latest release</b></a></p>
+
+<img src="docs/screenshots/traffic-monitor.png" alt="NetMonitor Traffic Monitor showing download and upload traffic" width="100%">
+
 </div>
 
 ---
 
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
@@ -41,17 +46,43 @@ Built to stay small: a native background service plus a tray UI that frees its m
 
 ---
 
+## Screenshots
+
+Screenshots use sample data.
+
+### World map
+
+![World map showing connections to different countries](docs/screenshots/map.png)
+
+### Usage
+
+![Usage by app, host, traffic type and country](docs/screenshots/usage.png)
+
+### Firewall Protect
+
+![Firewall Protect with allowed, blocked, local-only and rate-limited apps](docs/screenshots/firewall.png)
+
+### Hardware Resources
+
+![Hardware Resources showing CPU, memory, disk and GPU usage](docs/screenshots/hardware.png)
+
+### Data Plan
+
+<img src="docs/screenshots/data-plan.png" alt="Data Plan settings with daily and monthly limits" width="640">
+
+---
+
 ## Features
 
 | Tab | What it does |
 | --- | --- |
-| **Traffic Monitor** | Four views of the same time range. **Graph**: live incoming/outgoing traffic with smooth curves and app bubbles where an app starts using the network. **Usage**: Apps, Hosts, Traffic Type (HTTPS, DNS, QUIC…) and Countries side by side. **Map**: which countries your apps talk to, with curved lines from your location. **Connections**: every connection live, plus searchable history with CSV export. Pick 5 minutes, 3 hours, 24 hours, 7 or 30 days, or a calendar day/week/month, filter by app, and drag the timeline strip at the bottom to look back. Drag either edge of the highlighted window to pick a custom range; double-click the strip to go back to the selected range. The footer shows download/upload totals, a split gauge, and Internet (WAN) versus local network (LAN) traffic. |
-| **Firewall Protect** | Turn the firewall on or off, switch **profiles** (Home, Public Wi-Fi, Work or your own; each remembers its own rules) and pick a mode: **Click to Block**, **Ask to Connect** or **Block All**. Every app is listed under Apps, Windows and services, or Uninstalled apps, with separate **In** and **Out** connection pills (Allowed / Blocked / Local network only), the hosts it talks to and its recent traffic. Click an app to expand every host it exchanged data with (country, downloaded, uploaded, connected now) for the last hour, 24 hours, 7 or 30 days. Right-click an app to block or allow it **temporarily** (1 hour, 8 hours or until restart), check it with **VirusTotal**, hide it from history (**incognito**) or open its folder. A profile can be set to switch on **automatically** when the PC joins a given network, and **Blocked connections** lists the attempts the Windows firewall stopped. |
+| **Traffic Monitor** | Four views of the same time range. **Graph**: live incoming/outgoing traffic with smooth curves and app bubbles where an app starts using the network. **Usage**: Apps, Hosts, Traffic Type (HTTPS, DNS, QUIC…) and Countries side by side. **Map**: which countries your apps talk to, with curved lines from your location and a collapsible countries list. **Connections**: every connection live, plus searchable history with CSV export. Pick 5 minutes, 3 hours, 24 hours, 7 or 30 days, a calendar day/week/month, or a **custom range** between two dates with optional start and end times, filter by app, and drag the timeline strip at the bottom to look back. Drag either edge of the highlighted window to pick a custom range; double-click the strip to go back to the selected range. The footer shows download/upload totals, a split gauge, and Internet (WAN) versus local network (LAN) traffic. |
+| **Firewall Protect** | Turn the firewall on or off, switch **profiles** (Home, Public Wi-Fi, Work or your own; each remembers its own rules) and pick a mode: **Click to Block**, **Ask to Connect** or **Block All**. Every app is listed under Apps, Windows and services, or Uninstalled apps, with separate **In** and **Out** connection pills (Allowed / Blocked / Local network only / Rate limit), the hosts it talks to and its recent traffic. Click an app to expand every host it exchanged data with (country, downloaded, uploaded, connected now) for the last hour, 24 hours, 7 or 30 days. Right-click an app to block or allow it **temporarily** (1 hour, 8 hours or until restart), check it with **VirusTotal**, hide it from history (**incognito**) or open its folder. A profile can be set to switch on **automatically** when the PC joins a given network, and **Blocked connections** lists the attempts the Windows firewall stopped. |
 | **Log Analysis** | Alerts grouped by day with unread highlighting and a badge on the tab: new apps, apps blocked by ask-to-connect, uploads while you're away, unusual traffic, data limits, start-up entries, hosts file changes, encrypted DNS, new devices on your network, network security changes, changed app files and VirusTotal detections. Filter by type, mark all as read. |
 | **Network Scanner** | Devices on your local network (router, this computer, phones with private Wi-Fi addresses and others), found with an ARP sweep that catches phones that ignore ping. Shows the Wi-Fi name, search, and optional auto-scan every 10 minutes. |
-| **Hardware Resources** | Live CPU, memory, disk read/write, GPU load and GPU memory for the last five minutes. |
+| **Hardware Resources** | Live CPU, memory, disk read/write, and load and memory for each GPU (including integrated and discrete laptop GPUs) for the last five minutes. |
 
-The app menu (click **NetMonitor ⌄** at the top left) has the theme picker, the **Mini Viewer** (a small always-on-top traffic graph), **Snooze alerts for 1 hour**, and **Settings**: start with Windows, map location, history retention, alert types, block lists, country blocking, data plan limits and service install/uninstall.
+The app menu (click **NetMonitor ⌄** at the top left) has **Check for updates**, the theme picker, the **Mini Viewer** (a small always-on-top traffic graph), **Snooze alerts for 1 hour**, and **Settings**: start with Windows, map location, history retention, alert types, block lists, country blocking, data plan limits and service install/uninstall.
 
 Protection and alerts:
 
@@ -59,7 +90,8 @@ Protection and alerts:
 - **Ask to connect (lockdown)** — optional. A new app is blocked in Windows Firewall as soon as it first uses the network, and a notification with **Allow** / **Keep blocked** buttons lets you decide. Windows components are never blocked automatically.
 - **Away-from-PC uploads** — an alert when an app uploads 20 MB or more in a minute after 5 minutes without mouse or keyboard input.
 - **Unusual traffic** — an alert when an app uses at least 200 MB in an hour and five times its usual hourly amount over the last 14 days.
-- **Data limits** — daily and monthly caps (in GB) with alerts at 80% and 100%, and current usage shown in Settings.
+- **Data limits** — daily and monthly caps in MB or GB, with a configurable early warning (80% by default) and an alert at 100%. Choose the day the monthly plan starts and whether to exclude local network traffic. Settings shows usage, remaining data and reset dates, and can send a test notification.
+- **Rate limits** — in Firewall Protect, choose **Rate limit…** on an app's In or Out pill and enter a maximum speed in bps, kbps, mbps or gbps. Limits apply to TCP and UDP traffic, are saved across profiles and restarts, and pause while the NetMonitor firewall is off. The WinDivert driver is loaded only while at least one rate limit is active. Choose **Allowed** to remove a limit.
 - **System changes** — alerts when a program is added to start-up (Run / RunOnce registry keys or Startup folders, all users) or the hosts file changes.
 - **Block lists** — optional ads/trackers ([StevenBlack hosts](https://github.com/StevenBlack/hosts)) and malware ([URLhaus](https://urlhaus.abuse.ch)) lists plus your own domains, written to a NetMonitor section of the hosts file so they apply to every app that uses Windows DNS. Refreshed weekly.
 - **Country blocking** — block all traffic to and from chosen countries with Windows Firewall rules built from the offline GeoIP database.
@@ -305,6 +337,9 @@ Net-Monitor/
   from the Map view. It refreshes monthly. Lookups happen locally.
 - To place "You" on the map, the UI asks `ipwho.is` (fallback `ipapi.co`) for the location of your public IP
   every few hours or when your network changes. Turn it off under Settings > General.
+- To check for updates, the UI asks `api.github.com` for the latest NetMonitor release. This happens daily by default;
+  under **Settings > Updates** you can choose daily, weekly, monthly or turn automatic checks off. **Check for updates**
+  in the app menu checks immediately.
 - Reverse DNS lookups for remote hosts go through your normal DNS resolver.
 - Domain names come from DNS lookups Windows already makes; NetMonitor only reads the answers locally and stores the name next to the IP.
 - Block lists are downloaded only when you turn them on (from `raw.githubusercontent.com` and `urlhaus.abuse.ch`), then weekly.
@@ -348,7 +383,6 @@ Details of any failed request are written to `service.log`.
 - Signed installer
 - Ask-to-connect per domain (needs a Windows Filtering Platform driver)
 - Wildcard domain blocking (subdomains), which the hosts file can't do
-- Per-app bandwidth limits (needs a Windows Filtering Platform driver)
 
 Ideas and pull requests are welcome.
 
@@ -372,6 +406,7 @@ Privacy: NetMonitor does not send information to other networked systems except 
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Downloaded on demand; not bundled.
 - **Map data from [Natural Earth](https://www.naturalearthdata.com)** — public domain.
 - **Block lists** — [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) and [URLhaus](https://urlhaus.abuse.ch) by abuse.ch (CC0). Downloaded on demand; not bundled.
+- **[WinDivert](https://reqrypt.org/windivert.html) 2.2.2** — used for rate limits, licensed under LGPL-3.0 or GPL-2.0. The unmodified binaries are bundled; the license is in `third_party/WinDivert/LICENSE` (installed as `WinDivert-LICENSE.txt`). Source: [WinDivert 2.2.2](https://github.com/basil00/WinDivert/releases/tag/v2.2.2).
 - **[Microsoft.Data.Sqlite](https://learn.microsoft.com/dotnet/standard/data/sqlite/)** — MIT.
 - UI and feature set inspired by [GlassWire](https://www.glasswire.com). NetMonitor is an independent
   project and is not affiliated with GlassWire.

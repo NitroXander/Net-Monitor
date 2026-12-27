@@ -114,6 +114,7 @@ public sealed class FirewallRowVm : ObservableObject
             Raise(nameof(VtBrush));
             Raise(nameof(VtVisibility));
             Raise(nameof(IncognitoVisibility));
+            RaiseLimits();
         }
     } = null!;
 
@@ -191,9 +192,49 @@ public sealed class FirewallRowVm : ObservableObject
     public bool FirewallOn { get => _firewallOn; set { if (Set(ref _firewallOn, value)) Raise(nameof(CanChange)); } }
     public bool CanChange => Path is not null && !_busy && _firewallOn;
 
-    /// <summary>"Allowed", "Blocked" or "Local" for each direction, derived from <see cref="Mode"/>.</summary>
-    public string InState => _mode switch { AppModes.Block or AppModes.BlockInbound => "Blocked", AppModes.LocalOnly => "Local", _ => "Allowed" };
-    public string OutState => _mode switch { AppModes.Block or AppModes.BlockOutbound => "Blocked", AppModes.LocalOnly => "Local", _ => "Allowed" };
+    /// <summary>"Allowed", "Blocked", "Local" or "Limited" for each direction.</summary>
+    public string InState => _mode switch
+    {
+        AppModes.Block or AppModes.BlockInbound => "Blocked",
+        AppModes.LocalOnly => "Local",
+        _ => Info.RateIn > 0 ? "Limited" : "Allowed",
+    };
+    public string OutState => _mode switch
+    {
+        AppModes.Block or AppModes.BlockOutbound => "Blocked",
+        AppModes.LocalOnly => "Local",
+        _ => Info.RateOut > 0 ? "Limited" : "Allowed",
+    };
+    public string InLimitText => Info.RateIn > 0 ? RateFormat.Format(Info.RateIn) : "";
+    public string OutLimitText => Info.RateOut > 0 ? RateFormat.Format(Info.RateOut) : "";
+    public string InTip => Info.RateIn > 0 ? $"Incoming connections: download limited to {InLimitText}" : "Incoming connections";
+    public string OutTip => Info.RateOut > 0 ? $"Outgoing connections: upload limited to {OutLimitText}" : "Outgoing connections";
+
+    public void SetLimit(bool incoming, long bits)
+    {
+        if (incoming)
+            Info.RateIn = bits;
+        else
+            Info.RateOut = bits;
+        if (App.Live.GetApp(Key) is { } live)
+        {
+            if (incoming)
+                live.RateIn = bits;
+            else
+                live.RateOut = bits;
+        }
+        RaiseLimits();
+    }
+
+    private void RaiseLimits()
+    {
+        Raise(nameof(InState));
+        Raise(nameof(OutState));
+        Raise(nameof(InLimitText));
+        Raise(nameof(OutLimitText));
+        Raise(nameof(InTip));
+        Raise(nameof(OutTip));
+    }
 
     public long InRate { get => _inRate; set { if (Set(ref _inRate, value)) Raise(nameof(InRateText)); } }
     public long OutRate { get => _outRate; set { if (Set(ref _outRate, value)) Raise(nameof(OutRateText)); } }
@@ -653,7 +694,66 @@ public partial class FirewallView : UserControl, IPage
             item.Click += (_, _) => _ = SetStateAsync(row, incoming, state);
             menu.Items.Add(item);
         }
+        var limit = new MenuItem
+        {
+            Header = current == "Limited" ? $"Rate limit: {(incoming ? row.InLimitText : row.OutLimitText)}\u2026" : "Rate limit\u2026",
+            IsChecked = current == "Limited",
+        };
+        limit.Click += (_, _) => Dispatcher.BeginInvoke(() => _ = SetRateLimitAsync(row, incoming));
+        menu.Items.Add(limit);
         menu.IsOpen = true;
+    }
+
+    private async Task SetRateLimitAsync(FirewallRowVm row, bool incoming)
+    {
+        if (row.Busy)
+            return;
+        var current = incoming ? row.Info.RateIn : row.Info.RateOut;
+        if (RateLimitDialog.Ask(Window.GetWindow(this), row.Name, incoming, current) is not { } choice)
+            return;
+
+        row.Busy = true;
+        try
+        {
+            bool[] directions = choice.Both ? [incoming, !incoming] : [incoming];
+            foreach (var direction in directions)
+            {
+                // Lifting a block or local-only rule in this direction makes the limit take effect.
+                var inState = row.InState;
+                var outState = row.OutState;
+                if (row.Mode == AppModes.LocalOnly)
+                    inState = outState = "Allowed";
+                else if (direction)
+                    inState = "Allowed";
+                else
+                    outState = "Allowed";
+                var mode = Compose(inState, outState);
+                var response = await App.Service.SendAsync(new Request
+                {
+                    Op = Ops.SetRateLimit,
+                    AppKey = row.Key,
+                    Flag = direction,
+                    RateBits = choice.Bits,
+                    LimitMode = mode != row.Mode ? mode : null,
+                });
+                if (!response.Ok)
+                {
+                    MessageBox.Show(Window.GetWindow(this)!, response.Error, "NetMonitor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    break;
+                }
+                row.Mode = mode;
+                if (App.Live.GetApp(row.Key) is { } info)
+                {
+                    info.Mode = mode;
+                    info.Blocked = mode == AppModes.Block;
+                }
+                row.SetLimit(direction, choice.Bits);
+            }
+        }
+        finally
+        {
+            row.Busy = false;
+        }
     }
 
     /// <summary>Combines the chosen state for one direction with the other direction's state into an app mode.</summary>
@@ -679,23 +779,40 @@ public partial class FirewallView : UserControl, IPage
                 inState = "Allowed";
         }
         var mode = Compose(inState, outState);
-        if (mode == row.Mode || row.Busy)
+        var clearIn = (incoming || state == "Local" || row.Mode == AppModes.LocalOnly) && row.Info.RateIn > 0;
+        var clearOut = (!incoming || state == "Local" || row.Mode == AppModes.LocalOnly) && row.Info.RateOut > 0;
+        if ((mode == row.Mode && !clearIn && !clearOut) || row.Busy)
             return;
 
         row.Busy = true;
         try
         {
-            var response = await App.Service.SendAsync(new Request { Op = Ops.SetAppMode, AppKey = row.Key, Mode = mode });
-            if (!response.Ok)
+            if (mode != row.Mode)
             {
-                MessageBox.Show(Window.GetWindow(this)!, response.Error, "NetMonitor", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                var response = await App.Service.SendAsync(new Request { Op = Ops.SetAppMode, AppKey = row.Key, Mode = mode });
+                if (!response.Ok)
+                {
+                    MessageBox.Show(Window.GetWindow(this)!, response.Error, "NetMonitor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                row.Mode = mode;
+                if (App.Live.GetApp(row.Key) is { } info)
+                {
+                    info.Mode = mode;
+                    info.Blocked = mode == AppModes.Block;
+                }
             }
-            row.Mode = mode;
-            if (App.Live.GetApp(row.Key) is { } info)
+            foreach (var direction in new[] { true, false })
             {
-                info.Mode = mode;
-                info.Blocked = mode == AppModes.Block;
+                if (!(direction ? clearIn : clearOut))
+                    continue;
+                var cleared = await App.Service.SendAsync(new Request { Op = Ops.SetRateLimit, AppKey = row.Key, Flag = direction, RateBits = 0 });
+                if (!cleared.Ok)
+                {
+                    MessageBox.Show(Window.GetWindow(this)!, cleared.Error, "NetMonitor", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                row.SetLimit(direction, 0);
             }
         }
         finally

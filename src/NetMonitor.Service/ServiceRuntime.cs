@@ -27,6 +27,7 @@ internal sealed class ServiceRuntime : IDisposable
     private readonly VirusTotalClient _virusTotal;
     private readonly BlockedLog _blocked;
     private readonly PasswordLock _lock;
+    private readonly RateLimiter _rates;
     private SystemWatcher? _watcher;
     private NetworkWatcher? _network;
     private Timer? _tempTimer;
@@ -50,6 +51,7 @@ internal sealed class ServiceRuntime : IDisposable
         _virusTotal = new VirusTotalClient(_store, _files, () => Engine.Settings);
         _blocked = new BlockedLog(_store);
         _lock = new PasswordLock(_store);
+        _rates = new RateLimiter(_store);
         Engine.AppSeen = _files.Enqueue;
         Engine.CurrentNetwork = () => _network?.Current;
         Engine.Incognito = _store.IncognitoAppIds();
@@ -59,6 +61,8 @@ internal sealed class ServiceRuntime : IDisposable
     public void Start(bool capture = true, bool servePipe = true)
     {
         Engine.Start(capture);
+        if (capture)
+            _rates.Start(_firewall.Enabled);
         if (servePipe)
             _pipe.Start();
         if (capture)
@@ -168,6 +172,7 @@ internal sealed class ServiceRuntime : IDisposable
         var apps = _store.Apps();
         foreach (var app in apps)
         {
+            (app.RateIn, app.RateOut) = _rates.Get(app.Key);
             if (_virusTotal.IsPending(app.Key))
                 app.VtNote = "Checking with VirusTotal…";
         }
@@ -209,6 +214,8 @@ internal sealed class ServiceRuntime : IDisposable
         settings.RetentionDays = Math.Clamp(settings.RetentionDays, 1, 3650);
         settings.DailyLimitMb = Math.Clamp(settings.DailyLimitMb, 0, 100_000_000);
         settings.MonthlyLimitMb = Math.Clamp(settings.MonthlyLimitMb, 0, 100_000_000);
+        settings.DataWarningPercent = settings.DataWarningPercent <= 0 ? 0 : Math.Clamp(settings.DataWarningPercent, 1, 99);
+        settings.DataResetDay = Math.Clamp(settings.DataResetDay, 1, 28);
         settings.BlockedDomains = [.. settings.BlockedDomains.Select(ProtectionManager.NormalizeDomain).OfType<string>().Distinct().Take(10_000)];
         settings.BlockedCountries = [.. settings.BlockedCountries.Select(c => c.Trim().ToUpperInvariant())
             .Where(c => c.Length == 2 && c.All(char.IsAsciiLetterUpper)).Distinct()];
@@ -219,6 +226,10 @@ internal sealed class ServiceRuntime : IDisposable
         settings.PasswordSet = false;
         _store.SaveSettings(settings);
         Engine.Settings = settings;
+        if (previous.DailyLimitMb != settings.DailyLimitMb || previous.MonthlyLimitMb != settings.MonthlyLimitMb ||
+            previous.DataWarningPercent != settings.DataWarningPercent || previous.DataResetDay != settings.DataResetDay ||
+            previous.DataExcludeLan != settings.DataExcludeLan)
+            Engine.RequestDataLimitCheck();
         _protection.OnSettingsChanged(previous, settings);
         if (settings.LogBlocked != previous.LogBlocked)
             _ = Task.Run(() => _blocked.SetEnabled(settings.LogBlocked));
@@ -262,6 +273,8 @@ internal sealed class ServiceRuntime : IDisposable
                 return await SetAppModeAsync(request.AppKey, request.Flag ? AppModes.Block : AppModes.Allow, 0, cancel);
             case Ops.SetAppMode:
                 return await SetAppModeAsync(request.AppKey, request.Mode, request.Seconds, cancel);
+            case Ops.SetRateLimit when request.AppKey is { } rateKey:
+                return await SetRateLimitAsync(rateKey, request, cancel);
             case Ops.SetIncognito when request.AppKey is { } incognitoKey:
                 _store.SetIncognito(incognitoKey, request.Flag);
                 Engine.Incognito = _store.IncognitoAppIds();
@@ -327,6 +340,35 @@ internal sealed class ServiceRuntime : IDisposable
         return new Response();
     }
 
+    private async Task<Response> SetRateLimitAsync(string appKey, Request request, CancellationToken cancel)
+    {
+        if (request.RateBits < 0 || request.RateBits > RateFormat.Maximum)
+            return Response.Fail("Enter a positive speed limit.");
+        if (_store.App(appKey) is not { Path: { } path } app)
+            return Response.Fail("This application cannot be limited (no executable path).");
+        var before = _rates.Get(appKey);
+        try
+        {
+            await Task.Run(() => _rates.Set(appKey, request.Flag, request.RateBits), cancel);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.Error($"Could not set rate limit for {path}", ex);
+            return Response.Fail(ex.Message);
+        }
+        if (request.LimitMode is { } mode && mode != app.Mode)
+        {
+            var result = await SetAppModeAsync(appKey, mode, 0, cancel);
+            if (!result.Ok)
+            {
+                _rates.Set(appKey, request.Flag, request.Flag ? before.In : before.Out);
+                return result;
+            }
+        }
+        Log.Info($"Rate limit {(request.Flag ? "download" : "upload")} {request.RateBits} bps for {path}");
+        return new Response();
+    }
+
     private async Task<Response> SetFirewallAsync(FirewallChange change, CancellationToken cancel)
     {
         if (change.AskToConnect is { } ask && ask != Engine.Settings.AskToConnect)
@@ -335,6 +377,7 @@ internal sealed class ServiceRuntime : IDisposable
             _store.SaveSettings(Engine.Settings);
         }
         var error = await _firewall.ApplyAsync(change, cancel);
+        _rates.SetEnabled(_firewall.Enabled);
         var state = _firewall.State(Engine.Settings.AskToConnect);
         return error is null ? new Response { Firewall = state } : new Response { Ok = false, Error = error, Firewall = state };
     }
@@ -373,6 +416,7 @@ internal sealed class ServiceRuntime : IDisposable
     public void Dispose()
     {
         _pipe.Dispose();
+        _rates.Dispose();
         _tempTimer?.Dispose();
         _watcher?.Dispose();
         _network?.Dispose();

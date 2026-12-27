@@ -9,7 +9,7 @@ namespace NetMonitor.Service.Storage;
 /// SQLite persistence. Traffic is stored per (minute, app, host) so memory use is independent of history length.
 /// A single connection is shared and guarded by a lock; all queries are index-backed and short.
 /// </summary>
-internal sealed class UsageStore : IDisposable
+internal sealed partial class UsageStore : IDisposable
 {
     private const string Schema = """
         PRAGMA journal_mode = WAL;
@@ -134,6 +134,7 @@ internal sealed class UsageStore : IDisposable
         }
         // NAT64 addresses used to get no country; let the backfill look them up again.
         Execute("UPDATE hosts SET country = NULL WHERE country = '' AND ip LIKE '64:ff9b::%'");
+        MigrateDataPlan();
     }
 
     public void WriteConnections(List<TrackedConnection> connections)
@@ -909,8 +910,11 @@ internal sealed class UsageStore : IDisposable
         lock (_lock)
         {
             using var cmd = Command(
-                "SELECT id, time, kind, title, detail, app_key FROM alerts WHERE id > $s ORDER BY id DESC LIMIT 500",
-                ("$s", sinceId));
+                "SELECT id, time, kind, title, detail, app_key FROM alerts WHERE id IN (" +
+                "SELECT id FROM (SELECT id FROM alerts WHERE id > $s ORDER BY id DESC LIMIT 500) " +
+                "UNION SELECT id FROM (SELECT id FROM alerts WHERE id > $s AND kind = $k AND time >= $t ORDER BY id DESC LIMIT 100)) " +
+                "ORDER BY id DESC",
+                ("$s", sinceId), ("$k", AlertKinds.DataLimit), ("$t", ByteFormat.UnixNow() - 31 * 86400));
             using var reader = cmd.ExecuteReader();
             var result = new List<AlertInfo>();
             while (reader.Read())
@@ -967,6 +971,9 @@ internal sealed class UsageStore : IDisposable
                     case "alertSystemChanges": settings.AlertSystemChanges = value == "1"; break;
                     case "dailyLimitMb" when long.TryParse(value, out var daily): settings.DailyLimitMb = daily; break;
                     case "monthlyLimitMb" when long.TryParse(value, out var monthly): settings.MonthlyLimitMb = monthly; break;
+                    case "dataWarningPercent" when int.TryParse(value, out var warning): settings.DataWarningPercent = warning; break;
+                    case "dataResetDay" when int.TryParse(value, out var resetDay): settings.DataResetDay = Math.Clamp(resetDay, 1, 28); break;
+                    case "dataExcludeLan": settings.DataExcludeLan = value == "1"; break;
                     case "alertDnsBypass": settings.AlertDnsBypass = value == "1"; break;
                     case "blockAds": settings.BlockAds = value == "1"; break;
                     case "blockMalware": settings.BlockMalware = value == "1"; break;
@@ -1007,6 +1014,9 @@ internal sealed class UsageStore : IDisposable
                 ("$appChanges", Bit(settings.AlertAppChanges)), ("$logBlocked", Bit(settings.LogBlocked)),
                 ("$vtKey", settings.VirusTotalApiKey ?? ""), ("$vtAuto", Bit(settings.VirusTotalAuto)));
             cmd.ExecuteNonQuery();
+            SaveSetting("dataWarningPercent", settings.DataWarningPercent.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SaveSetting("dataResetDay", settings.DataResetDay.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SaveSetting("dataExcludeLan", Bit(settings.DataExcludeLan));
         }
     }
 

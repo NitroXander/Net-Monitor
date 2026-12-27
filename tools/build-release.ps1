@@ -24,10 +24,15 @@ if ($Stage -in 'all', 'publish') {
     if ($LASTEXITCODE) { throw 'UI publish failed.' }
     Remove-Item "$app\*.pdb"
     Copy-Item LICENSE "$app\LICENSE.txt"
+    Copy-Item third_party\WinDivert\WinDivert.dll, third_party\WinDivert\WinDivert64.sys $app
+    Copy-Item third_party\WinDivert\LICENSE "$app\WinDivert-LICENSE.txt"
 }
 
 if ($Stage -in 'all', 'package') {
     if (-not (Test-Path "$app\NetMonitor.exe")) { throw "Nothing to package in $app; run with -Stage publish first." }
+    foreach ($file in 'WinDivert.dll', 'WinDivert64.sys', 'WinDivert-LICENSE.txt') {
+        if (-not (Test-Path "$app\$file")) { throw "Missing $file in $app; run with -Stage publish first." }
+    }
     Get-ChildItem $release -File | Remove-Item
     Compress-Archive -Path $app -DestinationPath (Join-Path $release "NetMonitor-$version-win-x64.zip")
 

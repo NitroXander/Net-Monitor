@@ -31,4 +31,6 @@
     <SolidColorBrush x:Key="NavSelectedBrush" Color="#E3EEFC" />
     <SolidColorBrush x:Key="BadgeBrush" Color="#F0483E" />
     <SolidColorBrush x:Key="UnreadBrush" Color="#FFF8DC" />
+    <SolidColorBrush x:Key="InputBrush" Color="#F6F8FC" />
+    <SolidColorBrush x:Key="InputBorderBrush" Color="#7C879A" />
 </ResourceDictionary>

@@ -9,6 +9,36 @@ public static class AlertState
     private const string ReadValue = "AlertsReadId";
 
     public static long LastReadId { get; private set; } = Load();
+
+    public static long DataAlertNotifiedId { get; private set; } = LoadDataNotified();
+
+    public static void MarkDataAlertNotified(long id)
+    {
+        if (id <= DataAlertNotifiedId)
+            return;
+        DataAlertNotifiedId = id;
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RegistryPath);
+            key.SetValue("DataAlertNotifiedId", id, RegistryValueKind.QWord);
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
+        {
+        }
+    }
+
+    private static long LoadDataNotified()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RegistryPath);
+            return key?.GetValue("DataAlertNotifiedId") is long id ? id : -1;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
+        {
+            return -1;
+        }
+    }
     public static int Unread { get; private set; }
 
     /// <summary>Alerts are not shown as notifications until this time (Snooze alerts in the app menu).</summary>

@@ -19,7 +19,7 @@ namespace NetMonitor.App.Views;
 public partial class GraphView : UserControl, IPage
 {
     private enum Mode { Graph, Usage, Map, Connections }
-    private enum RangeKind { Minutes5, Hours3, Hours24, Days7, Days30, Today, ThisWeek, ThisMonth }
+    private enum RangeKind { Minutes5, Hours3, Hours24, Days7, Days30, Today, ThisWeek, ThisMonth, Custom }
 
     private static readonly (RangeKind Kind, string Label)[] RangeLabels =
     [
@@ -49,6 +49,7 @@ public partial class GraphView : UserControl, IPage
     private long _back;
     /// <summary>A window stretched on the timeline; replaces the selected range until another range is picked.</summary>
     private (long From, long To)? _custom;
+    private DateRangeDialog.Selection? _dateSelection;
     private Mode _mode = Mode.Graph;
     private string? _filterKey;
     private string? _usageAppKey;
@@ -70,7 +71,26 @@ public partial class GraphView : UserControl, IPage
         UsageCountries.ItemsSource = _usageCountries;
         CountriesList.ItemsSource = _countries;
         CountryAppsList.ItemsSource = _countryApps;
-        Map.CountryClicked += SelectCountry;
+        Map.CountryClicked += code =>
+        {
+            SelectCountry(code);
+            if (code is not null && _countriesCollapsed)
+                SetCountriesCollapsed(false);
+        };
+        Map.ZoomHintChanged += hint => MapZoomHint.Text = hint;
+        try
+        {
+            SetCountriesCollapsed(Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\NetMonitor") is { } key && ReadCollapsed(key));
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
+        {
+        }
+
+        static bool ReadCollapsed(Microsoft.Win32.RegistryKey key)
+        {
+            using (key)
+                return key.GetValue("MapCountriesCollapsed") is int value && value == 1;
+        }
         Timeline.WindowMoved += Timeline_WindowMoved;
         Timeline.WindowResized += Timeline_WindowResized;
         Timeline.WindowReset += () =>
@@ -82,7 +102,8 @@ public partial class GraphView : UserControl, IPage
         Timeline.WindowReleased += () => _ = RefreshAsync();
         _historyTimer.Tick += async (_, _) =>
         {
-            if (_back == 0 && _custom is null && !IsLive)
+            if ((_back == 0 && _custom is null && !IsLive) ||
+                (_range == RangeKind.Custom && _custom is null && _dateSelection is { } dates && dates.End > DateTime.Now.AddMinutes(-1)))
                 await RefreshAsync();
             await RefreshTimelineAsync();
         };
@@ -109,7 +130,7 @@ public partial class GraphView : UserControl, IPage
 
     // ---- Time window ----
 
-    private bool IsCalendar => _range >= RangeKind.Today;
+    private bool IsCalendar => _range is RangeKind.Today or RangeKind.ThisWeek or RangeKind.ThisMonth;
 
     private bool IsLive => _range == RangeKind.Minutes5 && _back == 0 && _custom is null;
 
@@ -141,6 +162,15 @@ public partial class GraphView : UserControl, IPage
         if (_custom is { } custom)
             return custom;
         var now = ByteFormat.UnixNow();
+        if (_range == RangeKind.Custom && _dateSelection is { } dates)
+        {
+            var from = Unix(dates.Start);
+            var to = Unix(dates.End);
+            // A range that runs into the present ends now, but always covers at least the current minute.
+            if (to > now)
+                to = Math.Max(from + 60, (now / 60 + 1) * 60);
+            return (from, to);
+        }
         if (!IsCalendar)
             return (now - _back - Span, now - _back);
         return (Unix(PeriodStart(-(int)_back)), Math.Min(Unix(PeriodStart(-(int)_back + 1)), now));
@@ -149,18 +179,37 @@ public partial class GraphView : UserControl, IPage
     private (long From, long To) TimelineRange()
     {
         var now = ByteFormat.UnixNow();
+        if (_range == RangeKind.Custom && _dateSelection is { } dates)
+        {
+            var from = Unix(dates.Start);
+            var to = Unix(dates.End);
+            var padding = Math.Max(3600, (to - from) / 4) / 60 * 60;
+            var end = Math.Min(to + padding, Math.Max(to, (now / 60 + 1) * 60));
+            return (from - padding, end);
+        }
         return IsCalendar ? (Unix(PeriodStart(-(TimelineWindows - 1))), now) : (now - Span * TimelineWindows, now);
     }
 
-    private static int Bucket(long span) => span <= 3 * 3600 ? 60 : span <= 86400 ? 300 : span <= 8 * 86400 ? 1800 : 7200;
+    private static int Bucket(long span) => span <= 3 * 3600 ? 60 : span <= 86400 ? 300 : span <= 8 * 86400 ? 1800
+        : span <= 60 * 86400L ? 7200 : (int)Math.Min(int.MaxValue / 2, (span / 500 / 86400 + 1) * 86400);
 
-    private string RangeLabel() => RangeLabels.First(r => r.Kind == _range).Label;
+    private string RangeLabel() => _range == RangeKind.Custom ? "Custom range" : RangeLabels.First(r => r.Kind == _range).Label;
 
     private string WindowTitle()
     {
         var (from, to) = Window();
         var start = DateTimeOffset.FromUnixTimeSeconds(from).ToLocalTime();
         var end = DateTimeOffset.FromUnixTimeSeconds(to).ToLocalTime();
+        if (_custom is null && _range == RangeKind.Custom && _dateSelection is { } dates)
+        {
+            var years = dates.StartDate.Year != dates.EndDate.Year || dates.EndDate.Year != DateTime.Today.Year;
+            string Format(DateTime date, TimeSpan? time) =>
+                date.ToString(years ? "d MMM yyyy" : "d MMM", CultureInfo.CurrentCulture) +
+                (time is { } t ? " " + t.ToString(@"hh\:mm") : "");
+            if (dates.StartDate == dates.EndDate && dates.StartTime is null && dates.EndTime is null)
+                return Format(dates.StartDate, null);
+            return $"{Format(dates.StartDate, dates.StartTime)} \u2013 {Format(dates.EndDate, dates.EndTime)}";
+        }
         if (_custom is not null)
         {
             var sameDay = start.Date == end.Date;
@@ -181,6 +230,9 @@ public partial class GraphView : UserControl, IPage
     {
         RangeText.Text = WindowTitle();
         var (from, to) = Window();
+        RangeButton.ToolTip = _range == RangeKind.Custom
+            ? $"{DateTimeOffset.FromUnixTimeSeconds(from).ToLocalTime():f} \u2013 {DateTimeOffset.FromUnixTimeSeconds(to).ToLocalTime():f}"
+            : null;
         Timeline.SetWindow(from, to);
     }
 
@@ -195,7 +247,29 @@ public partial class GraphView : UserControl, IPage
             item.Click += (_, _) => SetRange(kind);
             menu.Items.Add(item);
         }
+        menu.Items.Add(new Separator());
+        var custom = new MenuItem { Header = "Custom range\u2026", IsChecked = _range == RangeKind.Custom };
+        custom.Click += (_, _) => Dispatcher.BeginInvoke(ChooseCustomRange);
+        menu.Items.Add(custom);
         menu.IsOpen = true;
+    }
+
+    private void ChooseCustomRange()
+    {
+        DateRangeDialog.Selection initial;
+        if (_range == RangeKind.Custom && _dateSelection is { } previous)
+            initial = previous;
+        else
+        {
+            var (from, to) = Window();
+            var start = DateTimeOffset.FromUnixTimeSeconds(from).ToLocalTime().Date;
+            var end = DateTimeOffset.FromUnixTimeSeconds(Math.Max(from, to - 1)).ToLocalTime().Date;
+            initial = new DateRangeDialog.Selection(start, null, end > DateTime.Today ? DateTime.Today : end, null);
+        }
+        if (DateRangeDialog.Ask(System.Windows.Window.GetWindow(this), initial) is not { } selection)
+            return;
+        _dateSelection = selection;
+        SetRange(RangeKind.Custom);
     }
 
     private void SetRange(RangeKind kind)
@@ -373,8 +447,9 @@ public partial class GraphView : UserControl, IPage
 
     private async Task RefreshNetworkSplitAsync((long From, long To) window)
     {
+        var version = _version;
         var totals = (await App.Service.SendAsync(new Request { Op = Ops.Totals, From = window.From, To = window.To })).Totals;
-        if (totals is null)
+        if (totals is null || version != _version)
             return;
         long wanIn = totals.In - totals.LanIn, wanOut = totals.Out - totals.LanOut;
         WanText.Text = ByteFormat.Size(wanIn + wanOut);
@@ -498,6 +573,12 @@ public partial class GraphView : UserControl, IPage
         var response = await App.Service.SendAsync(new Request { Op = Ops.Series, From = from, To = to, BucketSeconds = bucket, AppKey = _filterKey });
         if (response.Series is not { } series)
             return;
+        if (_range == RangeKind.Custom)
+        {
+            var current = TimelineRange();
+            if (current.From != from)
+                return;
+        }
         var byTime = series.ToDictionary(p => p.Time);
         var points = new List<GraphPoint>();
         for (var t = from / bucket * bucket; t <= to; t += bucket)
@@ -514,7 +595,10 @@ public partial class GraphView : UserControl, IPage
     private async Task RefreshUsageAsync((long From, long To) window)
     {
         var (from, to) = window;
+        var version = _version;
         var apps = IsLive ? LiveAppRows() : (await App.Service.SendAsync(new Request { Op = Ops.AppUsage, From = from, To = to })).Usage;
+        if (version != _version)
+            return;
         if (apps is not null)
         {
             _syncing = true;
@@ -532,14 +616,20 @@ public partial class GraphView : UserControl, IPage
         var hostsFor = _usageAppKey ?? _filterKey;
         HostsHeader.Text = hostsFor is null ? "Hosts" : $"Hosts · {App.Live.GetApp(hostsFor)?.Name ?? hostsFor}";
         var hosts = await App.Service.SendAsync(new Request { Op = Ops.HostUsage, From = from, To = to, AppKey = hostsFor });
+        if (version != _version)
+            return;
         if (hosts.Usage is { } hostRows)
             UsageRowVm.Sync(_usageHosts, hostRows.Take(100).ToList(), _ => HostGlyph);
 
         var types = await App.Service.SendAsync(new Request { Op = Ops.TrafficTypes, From = from, To = to });
+        if (version != _version)
+            return;
         if (types.Usage is { } typeRows)
             UsageRowVm.Sync(_usageTypes, typeRows, _ => TypeGlyph);
 
         var map = await App.Service.SendAsync(new Request { Op = Ops.Map, From = from, To = to, AppKey = _filterKey });
+        if (version != _version)
+            return;
         if (map.Map is { } mapRows)
         {
             var countries = ByCountry(mapRows);
@@ -567,8 +657,9 @@ public partial class GraphView : UserControl, IPage
 
     private async Task RefreshMapAsync((long From, long To) window)
     {
+        var version = _version;
         var response = await App.Service.SendAsync(new Request { Op = Ops.Map, From = window.From, To = window.To, AppKey = _filterKey });
-        if (_mode != Mode.Map)
+        if (_mode != Mode.Map || version != _version)
             return;
 
         UpdateGeoPrompt(response.Geo, response.Ok ? null : response.Error);
@@ -647,12 +738,43 @@ public partial class GraphView : UserControl, IPage
         RenderMap();
     }
 
+    private bool _countriesCollapsed;
+
+    private void CountryToggle_Click(object sender, RoutedEventArgs e)
+    {
+        SetCountriesCollapsed(!_countriesCollapsed);
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\NetMonitor");
+            key.SetValue("MapCountriesCollapsed", _countriesCollapsed ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
+        {
+        }
+    }
+
+    private void SetCountriesCollapsed(bool collapsed)
+    {
+        _countriesCollapsed = collapsed;
+        CountryBody.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+        CountryCard.Width = collapsed ? double.NaN : 290;
+        CountryCard.MaxWidth = collapsed ? 290 : double.PositiveInfinity;
+        CountryCard.VerticalAlignment = collapsed ? VerticalAlignment.Top : VerticalAlignment.Stretch;
+        CountryCard.Padding = collapsed ? new Thickness(0, 8, 0, 8) : new Thickness(0, 10, 0, 6);
+        CountryHeader.Margin = collapsed ? new Thickness(8, 0, 8, 0) : new Thickness(8, 0, 8, 6);
+        CountryToggleIcon.Text = collapsed ? "\uE76B" : "\uE76C";
+        var label = collapsed ? "Expand countries" : "Collapse countries";
+        CountryToggle.ToolTip = label;
+        System.Windows.Automation.AutomationProperties.SetName(CountryToggle, label);
+        UpdateCountryPanel();
+    }
+
     private void UpdateCountryPanel()
     {
         var selected = _selectedCountry is not null;
         CountriesList.Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
         CountryAppsList.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-        PanelBack.Visibility = CountryAppsList.Visibility;
+        PanelBack.Visibility = selected && !_countriesCollapsed ? Visibility.Visible : Visibility.Collapsed;
         PanelTitle.Text = selected ? $"Apps connecting to {WorldData.CountryName(_selectedCountry!)}" : "Countries";
     }
 

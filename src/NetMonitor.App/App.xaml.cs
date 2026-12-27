@@ -53,6 +53,7 @@ public partial class App : Application
         _alertTimer.Tick += async (_, _) => await PollAlertsAsync();
         _alertTimer.Start();
         _ = PollAlertsAsync();
+        UpdateChecker.Start();
         if (TaskbarMeter.Enabled)
             TaskbarMeter.ShowMeter();
 
@@ -90,16 +91,53 @@ public partial class App : Application
             Toasts.Show("Could not change the firewall rule", response.Error ?? "", appKey);
     }
 
+    private bool _pollingAlerts;
+    private readonly List<AlertInfo> _pendingDataAlerts = [];
+
     private async Task PollAlertsAsync()
+    {
+        if (_pollingAlerts)
+            return;
+        _pollingAlerts = true;
+        try
+        {
+            await PollAlertsCoreAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
+        finally
+        {
+            _pollingAlerts = false;
+        }
+    }
+
+    private async Task PollAlertsCoreAsync()
     {
         var response = await Service.SendAsync(new Request { Op = Ops.Alerts, Since = Math.Max(0, _lastAlertId) });
         if (!response.Ok || response.Alerts is not { } alerts)
             return;
 
-        if (_lastAlertId >= 0 && !AlertState.Snoozed)
+        // Data plan alerts are important: show them even when they happened before the tray app started,
+        // when many other alerts arrived at the same time, or while notifications were snoozed.
+        var notified = AlertState.DataAlertNotifiedId;
+        var now = ByteFormat.UnixNow();
+        foreach (var alert in alerts.Where(a => a.Kind == AlertKinds.DataLimit).OrderBy(a => a.Id))
         {
-            foreach (var alert in alerts.OrderBy(a => a.Id).TakeLast(4))
+            if (_pendingDataAlerts.Any(a => a.Id == alert.Id))
+                continue;
+            if (_lastAlertId >= 0 || (alert.Id > notified && now - alert.Time <= 31 * 86400 &&
+                                      (notified >= 0 || alert.Id > AlertState.LastReadId)))
+                _pendingDataAlerts.Add(alert);
+        }
+
+        if (!AlertState.Snoozed)
+        {
+            foreach (var alert in alerts.Where(a => a.Kind != AlertKinds.DataLimit).OrderBy(a => a.Id).TakeLast(4))
             {
+                if (_lastAlertId < 0)
+                    break;
                 if (alert.Kind == AlertKinds.AskToConnect && alert.AppKey is { } key)
                 {
                     Toasts.Show(alert.Title, alert.Detail, key,
@@ -111,7 +149,19 @@ public partial class App : Application
                     Toasts.Show(alert.Title, alert.Detail, alert.AppKey);
                 }
             }
+
+            while (_pendingDataAlerts.Count > 0)
+            {
+                var alert = _pendingDataAlerts[0];
+                Toasts.Show(alert.Title, alert.Detail, alert.AppKey,
+                    new ToastAction("Data plan", () => SettingsWindow.Show(_window, "DataPlan"), Primary: true));
+                _pendingDataAlerts.RemoveAt(0);
+                AlertState.MarkDataAlertNotified(alert.Id);
+            }
+            if (AlertState.DataAlertNotifiedId < 0)
+                AlertState.MarkDataAlertNotified(Math.Max(0, alerts.Count > 0 ? alerts.Max(a => a.Id) : 0));
         }
+
         if (alerts.Count > 0)
             _lastAlertId = Math.Max(_lastAlertId, alerts.Max(a => a.Id));
         else if (_lastAlertId < 0)
@@ -144,6 +194,7 @@ public partial class App : Application
     public void ExitApplication()
     {
         _alertTimer.Stop();
+        UpdateChecker.Stop();
         Toasts.CloseAll();
         _mini?.Close();
         foreach (var meter in Windows.OfType<TaskbarMeter>().ToList())
