@@ -291,8 +291,14 @@ internal sealed class ProcessScanner
                     _lastFullFdScan = now;
                     owners.Clear();
                 }
-                foreach (var (pid, info) in processes)
+                // Check newer processes first, since they are most likely to own newly opened connections.
+                IEnumerable<KeyValuePair<int, ProcessInfo>> candidates = full
+                    ? processes
+                    : processes.OrderByDescending(p => p.Key);
+                foreach (var (pid, info) in candidates)
                 {
+                    if (!full && missing.Count == 0)
+                        break;
                     try
                     {
                         foreach (var fd in Directory.EnumerateFileSystemEntries(Path.Combine(_proc, pid.ToString(CultureInfo.InvariantCulture), "fd")))
@@ -303,6 +309,7 @@ internal sealed class ProcessScanner
                             if (target is null || !target.StartsWith("socket:[", StringComparison.Ordinal) || !target.EndsWith(']')) continue;
                             if (ulong.TryParse(target.AsSpan(8, target.Length - 9), out var inode))
                             {
+                                missing.Remove(inode);
                                 // Prefer the original owner only if none is known; otherwise keep a stable owner.
                                 if (!owners.TryGetValue(inode, out var existing) || pid < existing.Pid)
                                     owners[inode] = info;

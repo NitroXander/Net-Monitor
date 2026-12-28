@@ -196,6 +196,12 @@ ThreadingHTTPServer(('0.0.0.0',18080),H).serve_forever()
             for sample in ok("live")["live"]["samples"]
             for a in sample.get("apps", [])))
         if not found:
+            # Determine whether longer connections are attributed correctly.
+            ns(host, "curl", "--noproxy", "*", "-fsS", "--max-time", "5", "--limit-rate", "50k",
+               "http://198.51.100.2:18080/", check=False)
+            time.sleep(2)
+            print("Connections after slower request:", json.dumps(ok("connections")), file=sys.stderr, flush=True)
+            print("History after slower request:", json.dumps(ok("connectionHistory", **span())), file=sys.stderr, flush=True)
             print("Live traffic:", json.dumps(ok("live")), file=sys.stderr, flush=True)
             print("Applications:", json.dumps(ok("apps")), file=sys.stderr, flush=True)
             print(ns(host, "nft", "list", "ruleset", check=False).stdout, file=sys.stderr, flush=True)
