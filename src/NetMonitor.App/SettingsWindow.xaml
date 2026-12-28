@@ -391,7 +391,7 @@
                 <StackPanel x:Name="UpdatesPage" Visibility="Collapsed">
                     <TextBlock Text="Updates" Style="{StaticResource PageTitle}" />
                     <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,0,0,18"
-                               Text="NetMonitor checks GitHub for new releases and notifies you when an update is available." />
+                               Text="NetMonitor checks GitHub for new releases and notifies you when an update is available. Downloaded updates are installed when NetMonitor restarts." />
                     <TextBlock Text="Automatically check for updates" FontWeight="SemiBold" Margin="0,0,0,8" />
                     <ComboBox x:Name="UpdateFrequencyBox" Style="{StaticResource VisibleCombo}" Width="240" HorizontalAlignment="Left"
                               AutomationProperties.Name="Automatically check for updates">

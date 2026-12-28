@@ -48,10 +48,12 @@ public static class Ops
 
     /// <summary>Sets an app's speed limit: <see cref="Request.Flag"/> = incoming, <see cref="Request.RateBits"/> = bits per second (0 removes it).</summary>
     public const string SetRateLimit = "setRateLimit";
+    /// <summary>Installs an official newer release: <see cref="Request.Text"/> = release tag, <see cref="Request.Path"/> = downloaded zip.</summary>
+    public const string ApplyUpdate = "applyUpdate";
 
     /// <summary>Operations that change protection or settings; refused without the password once one is set.</summary>
     public static bool NeedsPassword(string op) => op is SetSettings or SetFirewall or SetAppMode or SetBlocked or SetIncognito
-        or ClearAlerts or SetPassword or SetRateLimit;
+        or ClearAlerts or SetPassword or SetRateLimit or ApplyUpdate;
 }
 
 /// <summary>Firewall treatment of one app (<see cref="AppInfo.Mode"/>).</summary>
@@ -152,6 +154,7 @@ public sealed class Response
     public List<BlockedInfo>? Blocked { get; set; }
     /// <summary>Refused because the settings password is missing or wrong.</summary>
     public bool Locked { get; set; }
+    public string? UpdateStatusPath { get; set; }
 
     public static Response Fail(string error) => new() { Ok = false, Error = error };
 }

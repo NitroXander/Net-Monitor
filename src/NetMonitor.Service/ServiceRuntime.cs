@@ -82,6 +82,14 @@ internal sealed class ServiceRuntime : IDisposable
             if (_geo.NeedsRefresh)
                 _geo.StartDownload();
         }
+        if (servePipe)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromMinutes(11));
+                ServiceUpdater.Cleanup();
+            });
+        }
         Log.Info($"NetMonitor service started (data: {DataDirectory})");
     }
 
@@ -247,6 +255,8 @@ internal sealed class ServiceRuntime : IDisposable
         {
             case Ops.CheckPassword:
                 return new Response();
+            case Ops.ApplyUpdate:
+                return await ServiceUpdater.ApplyAsync(request);
             case Ops.SetPassword:
                 if (request.Text is { Length: > 0 and < 4 })
                     return Response.Fail("Use at least 4 characters.");

@@ -339,7 +339,9 @@ Net-Monitor/
   every few hours or when your network changes. Turn it off under Settings > General.
 - To check for updates, the UI asks `api.github.com` for the latest NetMonitor release. This happens daily by default;
   under **Settings > Updates** you can choose daily, weekly, monthly or turn automatic checks off. **Check for updates**
-  in the app menu checks immediately.
+  in the app menu checks immediately. The notification shows what's new, and you can download the update within NetMonitor
+  or skip that version. A downloaded update is verified with SHA-256 and applied when NetMonitor restarts, without running
+  the installer. The installed service verifies the release again before replacing the app and service files.
 - Reverse DNS lookups for remote hosts go through your normal DNS resolver.
 - Domain names come from DNS lookups Windows already makes; NetMonitor only reads the answers locally and stores the name next to the IP.
 - Block lists are downloaded only when you turn them on (from `raw.githubusercontent.com` and `urlhaus.abuse.ch`), then weekly.

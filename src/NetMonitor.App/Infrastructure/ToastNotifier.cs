@@ -25,10 +25,16 @@ public sealed class ToastNotifier
 
     public ToastNotifier(Action onClick) => _onClick = onClick;
 
-    public void Show(string title, string detail, string? iconPath, params ToastAction[] actions)
+    public void Show(string title, string detail, string? iconPath, params ToastAction[] actions) =>
+        ShowCard(title, detail, iconPath, null, actions);
+
+    public void ShowDetailed(string title, string detail, Action onClick, params ToastAction[] actions) =>
+        ShowCard(title, detail, null, onClick, actions);
+
+    private void ShowCard(string title, string detail, string? iconPath, Action? onClick, ToastAction[] actions)
     {
         _window ??= CreateWindow();
-        var card = new ToastCard(title, detail, IconCache.Get(iconPath) ?? AppIcon.Image, _onClick, actions);
+        var card = new ToastCard(title, detail, IconCache.Get(iconPath) ?? AppIcon.Image, onClick ?? _onClick, actions, detailed: onClick is not null);
         card.Removed += () =>
         {
             _window?.Stack.Children.Remove(card);
@@ -120,7 +126,7 @@ internal sealed class ToastCard : Border
 
     public bool IsLeaving { get; private set; }
 
-    public ToastCard(string title, string detail, ImageSource icon, Action onClick, IReadOnlyList<ToastAction> actions)
+    public ToastCard(string title, string detail, ImageSource icon, Action onClick, IReadOnlyList<ToastAction> actions, bool detailed = false)
     {
         _holdTime = actions.Count > 0 ? ActionHoldTime : HoldTime;
         Padding = new Thickness(0, 0, 0, 10);
@@ -151,6 +157,7 @@ internal sealed class ToastCard : Border
             Foreground = (Brush)res["SubTextBrush"],
             FontSize = 11.5,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = detailed ? TextWrapping.Wrap : TextWrapping.NoWrap,
             Margin = new Thickness(0, 2, 0, 0),
             ToolTip = detail,
         });

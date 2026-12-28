@@ -7,4 +7,8 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="ApplyUpdate.ps1" LogicalName="NetMonitor.ApplyUpdate.ps1" />
+  </ItemGroup>
+
 </Project>

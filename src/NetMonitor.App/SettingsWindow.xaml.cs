@@ -505,13 +505,21 @@ public partial class SettingsWindow : Window
     {
         UpdateCurrentVersion.Text = $"Current version: {UpdateChecker.CurrentVersionText}";
         var result = UpdateChecker.LastResult;
-        UpdateStatusText.Text = UpdateChecker.IsChecking ? "Checking for updates…" : result?.Message ?? "";
+        var pending = UpdateInstaller.Pending;
+        var status = UpdateChecker.IsChecking ? "Checking for updates…" : result?.Message ?? "";
+        if (UpdateInstaller.IsDownloading)
+            status = $"Downloading update… {UpdateInstaller.Progress:0}%";
+        else if (pending is not null)
+            status = $"NetMonitor {pending.Version} is downloaded and will be installed when NetMonitor restarts.";
+        else if (result?.Status == UpdateStatus.Available && UpdateChecker.IsSkipped(result.Version))
+            status += " You chose to skip this version.";
+        UpdateStatusText.Text = status;
         UpdateStatusText.Visibility = UpdateStatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateLastCheck.Text = UpdateChecker.LastCheck is { } last
             ? $"Last successful check: {last.ToLocalTime():g}"
             : "Not checked yet.";
         CheckUpdatesButton.IsEnabled = !UpdateChecker.IsChecking;
-        ViewUpdateButton.Visibility = !UpdateChecker.IsChecking && result?.Status == UpdateStatus.Available
+        ViewUpdateButton.Visibility = !UpdateChecker.IsChecking && (result?.Status == UpdateStatus.Available || pending is not null)
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -524,7 +532,19 @@ public partial class SettingsWindow : Window
         ShowUpdates();
     }
 
-    private void ViewUpdate_Click(object sender, RoutedEventArgs e) => UpdateChecker.OpenRelease(UpdateChecker.LastResult?.Url);
+    private void ViewUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        var result = UpdateChecker.LastResult;
+        var pending = UpdateDialog.PendingResult();
+        if (result is { Status: UpdateStatus.Available })
+        {
+            if (pending is not null && NetMonitor.Core.UpdatePackage.ParseVersion(pending.Version) >= NetMonitor.Core.UpdatePackage.ParseVersion(result.Version))
+                result = pending;
+            UpdateDialog.ShowUpdate(this, result);
+        }
+        else if (pending is not null)
+            UpdateDialog.ShowUpdate(this, pending);
+    }
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
     {

@@ -27,6 +27,23 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        var wait = Array.FindIndex(e.Args, a => string.Equals(a, "--wait-pid", StringComparison.OrdinalIgnoreCase));
+        if (wait >= 0 && wait + 1 < e.Args.Length && int.TryParse(e.Args[wait + 1], out var previousPid))
+        {
+            try
+            {
+                using var previous = System.Diagnostics.Process.GetProcessById(previousPid);
+                previous.WaitForExit(15000);
+            }
+            catch (ArgumentException)
+            {
+                // The previous process has already exited.
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
         _mutex = new Mutex(true, MutexName, out var isFirstInstance);
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         if (!isFirstInstance)
@@ -37,14 +54,31 @@ public partial class App : Application
         }
 
         ThemeManager.Load();
+        ServiceClient.PromptPassword = message => Dispatcher.InvokeAsync(() =>
+            PasswordDialog.Ask(Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? _window, message)).Task;
+
+        var minimized = e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
+        if (UpdateInstaller.Pending is not null && UpdateInstaller.UnsupportedReason() is null)
+        {
+            Dispatcher.BeginInvoke(async () =>
+            {
+                if (!await UpdateInstaller.ApplyAsync(minimized, startup: true))
+                    StartNormal(minimized, updated: false);
+            });
+            return;
+        }
+        StartNormal(minimized, e.Args.Contains("--updated", StringComparer.OrdinalIgnoreCase));
+    }
+
+    private void StartNormal(bool minimized, bool updated)
+    {
+        UpdateInstaller.CleanupPortable();
         StartupEntry.Apply();
         HomeLocation.Start();
-        ThreadPool.RegisterWaitForSingleObject(_showSignal,
+        ThreadPool.RegisterWaitForSingleObject(_showSignal!,
             (_, _) => Dispatcher.BeginInvoke(ShowMainWindow), null, Timeout.Infinite, executeOnlyOnce: false);
 
         _tray = new TrayIcon(ShowMainWindow, ExitApplication);
-        ServiceClient.PromptPassword = message => Dispatcher.InvokeAsync(() =>
-            PasswordDialog.Ask(Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? _window, message)).Task;
         Live.Updated += () =>
         {
             if (Live.Samples.Count > 0)
@@ -57,8 +91,52 @@ public partial class App : Application
         if (TaskbarMeter.Enabled)
             TaskbarMeter.ShowMeter();
 
-        if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
+        if (!minimized)
             ShowMainWindow();
+        if (updated)
+            Toasts.Show($"NetMonitor updated to {UpdateChecker.CurrentVersionText}", "The new version is now running.", null);
+    }
+
+    private bool _restartingForUpdate;
+
+    public async void RestartForUpdate()
+    {
+        if (_restartingForUpdate || UpdateInstaller.Pending is null)
+            return;
+        _restartingForUpdate = true;
+        _alertTimer.Stop();
+        UpdateChecker.Stop();
+        Toasts.CloseAll();
+        var minimized = _window is null;
+        try
+        {
+            if (!await UpdateInstaller.ApplyAsync(minimized, startup: false))
+            {
+                _restartingForUpdate = false;
+                _alertTimer.Start();
+                UpdateChecker.Start();
+            }
+        }
+        catch (Exception ex)
+        {
+            _restartingForUpdate = false;
+            _alertTimer.Start();
+            UpdateChecker.Start();
+            Toasts.Show("Could not install the update", ex.Message, null);
+        }
+    }
+
+    internal void ReleaseSingleInstance()
+    {
+        try
+        {
+            _mutex?.ReleaseMutex();
+        }
+        catch (ApplicationException)
+        {
+        }
+        _mutex?.Dispose();
+        _mutex = null;
     }
 
     public void ShowMainWindow()

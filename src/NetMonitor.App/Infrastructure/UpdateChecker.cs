@@ -15,7 +15,8 @@ public enum UpdateFrequency { Daily, Weekly, Monthly, Never }
 
 public enum UpdateStatus { Available, UpToDate, NoRelease, Failed }
 
-public sealed record UpdateResult(UpdateStatus Status, string Message, string? Version = null, string? Url = null, string? Notes = null);
+public sealed record UpdateResult(UpdateStatus Status, string Message, string? Version = null, string? Url = null, string? Notes = null,
+    NetMonitor.Core.UpdateRelease? Release = null);
 
 /// <summary>Checks GitHub releases for a newer version of NetMonitor.</summary>
 public static partial class UpdateChecker
@@ -133,7 +134,8 @@ public static partial class UpdateChecker
                 return;
             if (result.Status == UpdateStatus.Available)
             {
-                if (Read("UpdateNotifiedVersion") as string != result.Version)
+                if (Read("UpdateNotifiedVersion") as string != result.Version && !IsSkipped(result.Version) &&
+                    UpdateInstaller.Pending?.Version != result.Version)
                     s_pendingNotification = result;
                 ShowPendingNotification();
             }
@@ -151,10 +153,84 @@ public static partial class UpdateChecker
         if (s_pendingNotification is not { } update || AlertState.Snoozed || Frequency == UpdateFrequency.Never)
             return;
         s_pendingNotification = null;
+        if (IsSkipped(update.Version))
+            return;
         Write("UpdateNotifiedVersion", update.Version ?? "", RegistryValueKind.String);
-        App.Toasts.Show($"NetMonitor {update.Version} is available", $"You are using version {CurrentVersionText}.", null,
-            new ToastAction("View update", () => OpenRelease(update.Url), Primary: true));
+        var notes = Summary(update.Notes);
+        var detail = $"You are using version {CurrentVersionText}.\n\nWhat's new:\n{notes}";
+        App.Toasts.ShowDetailed($"NetMonitor {update.Version} is available", detail, () => UpdateDialog.ShowUpdate(null, update),
+            new ToastAction("Download update", () => UpdateDialog.ShowUpdate(null, update, download: true), Primary: true),
+            new ToastAction("Skip version", () => UpdateInstaller.Skip(update)));
     }
+
+    internal static string Summary(string? notes)
+    {
+        if (string.IsNullOrWhiteSpace(notes))
+            return "No release notes were provided.";
+        var lines = new List<string>();
+        foreach (var raw in notes.Replace("\r", "").Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0)
+                continue;
+            line = Regex.Replace(line, @"!\[[^\]]*\]\([^)]*\)", "");
+            line = Regex.Replace(line, @"\[([^\]]+)\]\([^)]*\)", "$1");
+            line = Regex.Replace(line, @"^#{1,6}\s*", "");
+            line = Regex.Replace(line, @"^[-*+]\s+", "• ");
+            line = line.Replace("**", "").Replace("`", "").Trim();
+            if (line.Length > 0)
+                lines.Add(line);
+        }
+        var text = string.Join("\n", lines.Take(5));
+        if (text.Length > 360)
+        {
+            var cut = text.LastIndexOfAny([' ', '\n'], 357);
+            text = text[..(cut > 200 ? cut : 357)].TrimEnd() + "…";
+        }
+        else if (lines.Count > 5)
+            text += "\n…";
+        return text.Length > 0 ? text : "No release notes were provided.";
+    }
+
+    internal static string PlainNotes(string notes)
+    {
+        var output = new List<string>();
+        foreach (var raw in notes.Replace("\r", "").Trim().Split('\n'))
+        {
+            var line = raw;
+            line = Regex.Replace(line, @"!\[[^\]]*\]\([^)]*\)", "");
+            line = Regex.Replace(line, @"\[([^\]]+)\]\([^)]*\)", "$1");
+            line = Regex.Replace(line, @"^\s*#{1,6}\s*", "");
+            line = Regex.Replace(line, @"^(\s*)[-*+]\s+", "$1• ");
+            line = line.Replace("**", "").Replace("`", "");
+            output.Add(line);
+        }
+        return string.Join("\n", output);
+    }
+
+    public static bool IsSkipped(string? version) =>
+        version is not null && Read("UpdateSkippedVersion") as string == version;
+
+    internal static string? SetSkipped(string? version)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RegistryPath);
+            if (version is null)
+                key.DeleteValue("UpdateSkippedVersion", throwOnMissingValue: false);
+            else
+                key.SetValue("UpdateSkippedVersion", version, RegistryValueKind.String);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or SecurityException)
+        {
+            return "Could not save the skipped version: " + ex.Message;
+        }
+        if (version is not null && s_pendingNotification?.Version == version)
+            s_pendingNotification = null;
+        return null;
+    }
+
+    internal static void NotifyChanged() => Changed?.Invoke();
 
     /// <summary>Checks now. A check already in progress is reused.</summary>
     public static Task<UpdateResult> CheckAsync()
@@ -242,8 +318,17 @@ public static partial class UpdateChecker
             return new UpdateResult(UpdateStatus.UpToDate, $"NetMonitor {Format(current)} is up to date.");
 
         var version = Format(latest);
+        NetMonitor.Core.UpdateRelease? release = null;
+        try
+        {
+            release = NetMonitor.Core.UpdatePackage.Parse(json);
+        }
+        catch (InvalidDataException)
+        {
+            // The release can still be shown; downloading reports the reason.
+        }
         return new UpdateResult(UpdateStatus.Available, $"NetMonitor {version} is available.", version,
-            $"{ReleasesUrl}/tag/{Uri.EscapeDataString(tag!.Trim())}", Text(root, "body"));
+            $"{ReleasesUrl}/tag/{Uri.EscapeDataString(tag!.Trim())}", Text(root, "body"), release);
     }
 
     private static string Format(Version v) => v.Revision > 0 ? v.ToString(4) : v.ToString(3);
