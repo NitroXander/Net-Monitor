@@ -144,24 +144,9 @@ internal sealed class Firewall : IDisposable
         // Adding and deleting the table in one transaction replaces only NetMonitor's own table.
         b.AppendLine("add table inet netmonitor");
         b.AppendLine("delete table inet netmonitor");
+        if (!p.Active) return b.ToString();
+
         b.AppendLine("table inet netmonitor {");
-        if (!p.Active)
-        {
-            // Hold the first packet of each connection just long enough to identify its application.
-            // Bypass keeps traffic flowing if the monitoring queue is unavailable.
-            foreach (var inbound in new[] { false, true })
-            {
-                var name = inbound ? "input" : "output";
-                var iface = inbound ? "iifname" : "oifname";
-                b.AppendLine($"  chain {name} {{");
-                b.AppendLine($"    type filter hook {name} priority filter - 5; policy accept;");
-                b.AppendLine($"    {iface} \"lo\" return");
-                b.AppendLine($"    meta nfproto {{ ipv4, ipv6 }} meta l4proto {{ tcp, udp }} ct state new queue num {QueueNumber} bypass");
-                b.AppendLine("  }");
-            }
-            b.AppendLine("}");
-            return b.ToString();
-        }
         foreach (var inbound in new[] { false, true })
         {
             var name = inbound ? "input" : "output";
@@ -203,43 +188,21 @@ internal sealed class Firewall : IDisposable
             if (_disabled) return;
             try
             {
-                if (!policy.Active)
+                if (policy.Active) StartQueue();
+                var script = BuildRules(policy);
+                if (force || script != _lastScript)
                 {
-                    try
-                    {
-                        StartQueue();
-                        var monitoring = BuildRules(policy);
-                        if (force || monitoring != _lastScript)
-                        {
-                            Native.Run("nft", ["-f", "-"], monitoring);
-                            _lastScript = monitoring;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Warn("Connection attribution queue unavailable: " + ex.Message);
-                        RemoveTable();
-                        _lastScript = null;
-                        StopQueue();
-                    }
+                    Native.Run("nft", ["-f", "-"], script);
+                    _lastScript = script;
                 }
-                else
-                {
-                    StartQueue();
-                    var script = BuildRules(policy);
-                    if (force || script != _lastScript)
-                    {
-                        Native.Run("nft", ["-f", "-"], script);
-                        _lastScript = script;
-                    }
-                }
+                if (!policy.Active) StopQueue();
                 Status = !policy.Enabled ? "Off" : policy.Active ? "Active (nftables)" : "Active — no restrictions";
             }
             catch (Exception ex)
             {
                 Status = "Firewall error: " + ex.Message;
                 _policy = previous;
-                if (!previous.Active && _lastScript is null)
+                if (!previous.Active && _lastScript is not null && _lastScript == BuildRules(previous))
                     StopQueue();
                 throw;
             }
@@ -264,13 +227,8 @@ internal sealed class Firewall : IDisposable
                 }
                 else
                 {
-                    if (_thread is null || !_thread.IsAlive)
-                    {
-                        StopQueue();
-                        Apply(_policy, force: true);
-                        return;
-                    }
-                    Native.Run("nft", ["list", "table", "inet", "netmonitor"]);
+                    // Disabled firewall: nothing should be present.
+                    return;
                 }
             }
             catch (Exception ex)
@@ -466,12 +424,6 @@ internal sealed class Firewall : IDisposable
                     socket = table.Find(packet.Protocol, local, lp, remote, rp);
                 }
                 process = socket?.Process;
-            }
-
-            if (process is not null)
-            {
-                FlowOwners.Set(packet.Protocol, local, lp, remote, rp, process);
-                LinuxPlatform.Remember(process);
             }
 
             if (process is not null && process.Pid == Environment.ProcessId)

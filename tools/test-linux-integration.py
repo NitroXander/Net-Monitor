@@ -81,7 +81,10 @@ def main():
     def curl(address="198.51.100.2"):
         result = ns(host, "curl", "--noproxy", "*", "-fsS", "--max-time", "3",
                     f"http://{address}:18080/", check=False)
-        return result.returncode == 0 and result.stdout.startswith("netmonitor-test")
+        success = result.returncode == 0 and result.stdout.startswith("netmonitor-test")
+        if not success:
+            print(f"curl {address} exited {result.returncode}: {result.stdout[:300]}", file=sys.stderr, flush=True)
+        return success
 
     def python_client():
         code = (

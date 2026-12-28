@@ -48,6 +48,7 @@ namespace NetMonitor.Service.Capture
     {
         private readonly NetMonitor.Linux.Capture _capture;
         private TrafficAggregator? _sink;
+        private readonly Dictionary<(int, IPAddress, int, IPAddress, int), (ProcessInfo Process, long Time)> _flows = [];
 
         public KernelNetworkTrace() => _capture = new NetMonitor.Linux.Capture(OnPacket);
 
@@ -73,22 +74,31 @@ namespace NetMonitor.Service.Capture
             ProcessInfo? process = null;
             if (packet.Protocol is 6 or 17)
             {
-                var socket = LinuxPlatform.Scanner.Current.Find(packet.Protocol, local, lp, remote, rp);
-                process = socket?.Process;
-                var cached = FlowOwners.Get(packet.Protocol, local, lp, remote, rp);
-                if (cached is not null)
+                var now = Environment.TickCount64;
+                var flow = (packet.Protocol, local, lp, remote, rp);
+                var starts = !inbound && packet.Protocol == 6 && (packet.TcpFlags & 0x12) == 0x02;
+                if (!starts && _flows.TryGetValue(flow, out var known) && now - known.Time < 60000)
                 {
-                    // A cached socket table can refer to an earlier connection on the same port.
-                    var newConnection = !inbound && packet.Protocol == 6 && (packet.TcpFlags & 0x12) == 0x02;
-                    if (!newConnection || process is null)
-                        process = cached;
+                    process = known.Process;
+                    _flows[flow] = (process, now);
                 }
-                if (process is null)
+                else
                 {
-                    socket = LinuxPlatform.Scanner.Refresh(maxAgeMs: 20).Find(packet.Protocol, local, lp, remote, rp);
+                    var socket = starts ? null : LinuxPlatform.Scanner.Current.Find(packet.Protocol, local, lp, remote, rp);
+                    if (socket?.Process is null)
+                        socket = LinuxPlatform.Scanner.Refresh(maxAgeMs: starts ? 5 : 20).Find(packet.Protocol, local, lp, remote, rp);
                     process = socket?.Process;
                     if (process is not null)
-                        FlowOwners.Set(packet.Protocol, local, lp, remote, rp, process);
+                    {
+                        if (_flows.Count > 10000)
+                        {
+                            foreach (var key in _flows.Where(p => now - p.Value.Time >= 60000).Select(p => p.Key).ToArray())
+                                _flows.Remove(key);
+                            if (_flows.Count > 20000)
+                                _flows.Clear();
+                        }
+                        _flows[flow] = (process, now);
+                    }
                 }
             }
             var pid = LinuxPlatform.Remember(process);
