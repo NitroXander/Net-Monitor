@@ -74,9 +74,22 @@ namespace NetMonitor.Service.Capture
             if (packet.Protocol is 6 or 17)
             {
                 var socket = LinuxPlatform.Scanner.Current.Find(packet.Protocol, local, lp, remote, rp);
-                if (socket?.Process is null)
-                    socket = LinuxPlatform.Scanner.Refresh(maxAgeMs: 200).Find(packet.Protocol, local, lp, remote, rp);
                 process = socket?.Process;
+                var cached = FlowOwners.Get(packet.Protocol, local, lp, remote, rp);
+                if (cached is not null)
+                {
+                    // A cached socket table can refer to an earlier connection on the same port.
+                    var newConnection = !inbound && packet.Protocol == 6 && (packet.TcpFlags & 0x12) == 0x02;
+                    if (!newConnection || process is null)
+                        process = cached;
+                }
+                if (process is null)
+                {
+                    socket = LinuxPlatform.Scanner.Refresh(maxAgeMs: 20).Find(packet.Protocol, local, lp, remote, rp);
+                    process = socket?.Process;
+                    if (process is not null)
+                        FlowOwners.Set(packet.Protocol, local, lp, remote, rp, process);
+                }
             }
             var pid = LinuxPlatform.Remember(process);
             var sink = _sink;

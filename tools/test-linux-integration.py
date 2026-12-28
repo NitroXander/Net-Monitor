@@ -192,6 +192,10 @@ ThreadingHTTPServer(('0.0.0.0',18080),H).serve_forever()
             a["key"] == curl_path and a["in"] > 0
             for sample in ok("live")["live"]["samples"]
             for a in sample.get("apps", [])))
+        if not found:
+            print("Live traffic:", json.dumps(ok("live")), file=sys.stderr, flush=True)
+            print("Applications:", json.dumps(ok("apps")), file=sys.stderr, flush=True)
+            print(ns(host, "nft", "list", "ruleset", check=False).stdout, file=sys.stderr, flush=True)
         check(found, "Traffic attributed to curl")
         check(not ok("live")["live"].get("captureError"), "Packet capture active")
         check(any(a["key"] == curl_path for a in ok("apps")["apps"]), "Application list contains curl")

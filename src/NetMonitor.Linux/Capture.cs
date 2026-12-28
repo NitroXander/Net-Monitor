@@ -10,9 +10,11 @@ internal sealed class Capture : IDisposable
     private Thread? _thread;
     private volatile bool _running;
     private readonly Action<PacketInfo, bool, byte[]?> _onPacket;
-    private volatile HashSet<int> _ignored = [];
-    private long _lastInterfaceRefresh;
-    private volatile bool _refreshInterfaces = true;
+    private readonly Dictionary<int, (bool Ignored, long Time)> _interfaces = [];
+    private readonly byte[] _interfaceName = new byte[32];
+
+    [System.Runtime.InteropServices.DllImport("libc")]
+    private static extern nint if_indextoname(uint ifindex, byte[] ifname);
 
     public string Status { get; private set; } = "Starting";
     public bool Running => _running;
@@ -23,7 +25,6 @@ internal sealed class Capture : IDisposable
     {
         try
         {
-            RefreshInterfaces();
             var protocol = Native.Htons(0x0003); // ETH_P_ALL
             _fd = Native.socket(Native.AF_PACKET, Native.SOCK_DGRAM | Native.SOCK_CLOEXEC, protocol);
             if (_fd < 0) throw new Win32Exception(Native.Err);
@@ -46,31 +47,31 @@ internal sealed class Capture : IDisposable
 
     public void RefreshInterfaces()
     {
-        if (!_refreshInterfaces && Environment.TickCount64 - _lastInterfaceRefresh < 10000) return;
-        _refreshInterfaces = false;
-        _lastInterfaceRefresh = Environment.TickCount64;
-        var ignored = new HashSet<int>();
-        try
+        // Interfaces are resolved by the capture thread in its own network namespace.
+    }
+
+    private bool IsIgnored(int index)
+    {
+        var now = Environment.TickCount64;
+        if (_interfaces.TryGetValue(index, out var cached) && now - cached.Time < 10000)
+            return cached.Ignored;
+
+        // /sys may belong to another network namespace; if_indextoname uses the current one.
+        var name = "";
+        if (if_indextoname((uint)index, _interfaceName) != 0)
         {
-            foreach (var dir in Directory.EnumerateDirectories("/sys/class/net"))
-            {
-                var name = Path.GetFileName(dir);
-                try
-                {
-                    var index = int.Parse(File.ReadAllText(Path.Combine(dir, "ifindex")).Trim());
-                    var type = File.ReadAllText(Path.Combine(dir, "type")).Trim();
-                    // Container and VM bridge ports duplicate traffic seen on the host's uplink.
-                    if (type == "772" || name.StartsWith("veth", StringComparison.Ordinal) ||
-                        name.StartsWith("docker", StringComparison.Ordinal) ||
-                        name.StartsWith("br-", StringComparison.Ordinal) ||
-                        name.StartsWith("virbr", StringComparison.Ordinal))
-                        ignored.Add(index);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException) { }
-            }
+            var end = Array.IndexOf(_interfaceName, (byte)0);
+            name = System.Text.Encoding.UTF8.GetString(_interfaceName, 0, end < 0 ? _interfaceName.Length : end);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        _ignored = ignored;
+        // Container and VM bridge ports duplicate traffic seen on the host's uplink.
+        var ignored = name == "lo" || name.StartsWith("veth", StringComparison.Ordinal) ||
+                      name.StartsWith("docker", StringComparison.Ordinal) ||
+                      name.StartsWith("br-", StringComparison.Ordinal) ||
+                      name.StartsWith("virbr", StringComparison.Ordinal);
+        if (_interfaces.Count > 1024)
+            _interfaces.Clear();
+        _interfaces[index] = (ignored, now);
+        return ignored;
     }
 
     private void Loop()
@@ -97,7 +98,7 @@ internal sealed class Capture : IDisposable
                 var protocol = BinaryPrimitives.ReadUInt16BigEndian(addr.AsSpan(2));
                 var index = BitConverter.ToInt32(addr, 4);
                 var kind = addr[10];
-                if (_ignored.Contains(index) || kind == 3) continue; // PACKET_OTHERHOST
+                if (kind == 3 || IsIgnored(index)) continue; // PACKET_OTHERHOST
                 var length = Math.Min(n, buffer.Length);
                 var offset = 0;
 
