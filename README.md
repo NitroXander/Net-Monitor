@@ -2,7 +2,7 @@
 
 # NetMonitor
 
-**An open-source, lightweight network monitor and firewall for Windows — inspired by GlassWire.**
+**An open-source, lightweight network monitor and firewall for Windows, Linux and Android — inspired by GlassWire.**
 
 See which apps use your network, where they connect in the world, and block them with one click.
 Built to stay small: a native background service plus a tray UI that frees its memory when you close it.
@@ -34,6 +34,7 @@ Built to stay small: a native background service plus a tray UI that frees its m
   - [4. Make a release package](#4-make-a-release-package)
   - [5. Optional: native (AOT) service](#5-optional-native-aot-service)
 - [Installing and uninstalling](#installing-and-uninstalling)
+- [Linux and Android](#linux-and-android)
 - [Service command line](#service-command-line)
 - [Project layout](#project-layout)
 - [Where data is stored](#where-data-is-stored)
@@ -277,6 +278,11 @@ open a **Developer PowerShell for VS** and publish from there.
   countries), its block list section in the hosts file, and firewall auditing if the blocked log turned it on.
   Your history stays in the data folder (below), so reinstalling picks up where you left off. To remove
   everything, delete the app folder and the data folder too.
+
+## Linux and Android
+
+- **Linux** — the same desktop interface as Windows, with a systemd service. Packages are available for x64 and ARM64 as `.deb` and `.tar.gz`. See [NetMonitor for Linux](docs/linux.md).
+- **Android** — a mobile interface for Android 10 and later, with traffic monitoring, data plans, alerts, and a firewall that uses a local VPN. No root access is required. See [NetMonitor for Android](docs/android.md).
 
 ## Service command line
 

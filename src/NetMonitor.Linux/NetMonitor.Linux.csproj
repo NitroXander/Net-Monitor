@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <AssemblyName>netmonitor-service</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <StartupObject>NetMonitor.Linux.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <ProjectReference Include="..\NetMonitor.Shared\NetMonitor.Shared.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../NetMonitor.Service/Log.cs" Link="Shared/Log.cs" />
+    <Compile Include="../NetMonitor.Service/Geo/GeoIpDatabase.cs" Link="Shared/GeoIpDatabase.cs" />
+    <Compile Include="../NetMonitor.Service/Capture/TrafficAggregator.cs" Link="Shared/TrafficAggregator.cs" />
+    <Compile Include="../NetMonitor.Service/Storage/*.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="../NetMonitor.Service/Monitoring/HostResolver.cs" Link="Shared/HostResolver.cs" />
+    <Compile Include="../NetMonitor.Service/Protection/PasswordLock.cs" Link="Shared/PasswordLock.cs" />
+    <Compile Include="../NetMonitor.Service/Protection/VirusTotalClient.cs" Link="Shared/VirusTotalClient.cs" />
+    <Compile Include="../NetMonitor.Service/Firewall/FirewallPolicy.cs" Link="Shared/FirewallPolicy.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <LinuxPortSource Include="../NetMonitor.Service/ServiceRuntime.cs" PortName="ServiceRuntime.cs" />
+    <LinuxPortSource Include="../NetMonitor.Service/Monitoring/MonitorEngine.cs" PortName="MonitorEngine.cs" />
+    <LinuxPortSource Include="../NetMonitor.Service/Monitoring/ConnectionTracker.cs" PortName="ConnectionTracker.cs" />
+    <LinuxPortSource Include="../NetMonitor.Service/Monitoring/NetworkWatcher.cs" PortName="NetworkWatcher.cs" />
+    <LinuxPortSource Include="../NetMonitor.Service/Monitoring/AppFileChecker.cs" PortName="AppFileChecker.cs" />
+    <LinuxPortSource Include="../NetMonitor.Service/Protection/ProtectionManager.cs" PortName="ProtectionManager.cs" />
+  </ItemGroup>
+  <Import Project="../LinuxPort.targets" />
+</Project>

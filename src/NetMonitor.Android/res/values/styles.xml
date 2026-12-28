@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#3D9BFF</item>
+        <item name="android:colorPrimary">#161925</item>
+        <item name="android:colorPrimaryDark">#161925</item>
+        <item name="android:statusBarColor">#161925</item>
+        <item name="android:navigationBarColor">#161925</item>
+        <item name="android:windowBackground">#161925</item>
+        <item name="android:alertDialogTheme">@style/DarkDialog</item>
+        <item name="android:datePickerDialogTheme">@style/DarkDialog</item>
+        <item name="android:timePickerDialogTheme">@style/DarkDialog</item>
+    </style>
+    <style name="LightTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#2878D0</item>
+        <item name="android:statusBarColor">#F3F5FA</item>
+        <item name="android:navigationBarColor">#F3F5FA</item>
+        <item name="android:windowBackground">#F3F5FA</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:alertDialogTheme">@style/LightDialog</item>
+        <item name="android:datePickerDialogTheme">@style/LightDialog</item>
+        <item name="android:timePickerDialogTheme">@style/LightDialog</item>
+    </style>
+    <style name="DarkDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#3D9BFF</item>
+        <item name="android:colorBackground">#1E2232</item>
+    </style>
+    <style name="LightDialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#2878D0</item>
+        <item name="android:colorBackground">#FFFFFF</item>
+    </style>
+</resources>

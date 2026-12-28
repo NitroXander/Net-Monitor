@@ -1,0 +1,29 @@
+[Unit]
+Description=NetMonitor network monitor and firewall
+Wants=network-online.target
+After=network-online.target nftables.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/netmonitor/netmonitor-service
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=netmonitor
+RuntimeDirectoryMode=0755
+StateDirectory=netmonitor
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectHome=read-only
+ProtectSystem=full
+# Domain blocking writes only NetMonitor's section of the hosts file.
+ReadWritePaths=-/etc/hosts
+PrivateTmp=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

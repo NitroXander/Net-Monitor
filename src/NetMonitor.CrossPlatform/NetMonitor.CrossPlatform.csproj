@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>netmonitor</AssemblyName>
+    <RootNamespace>NetMonitor.App</RootNamespace>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <StartupObject>NetMonitor.CrossPlatform.Program</StartupObject>
+    <NoWarn>$(NoWarn);CS0436;CA1416;CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625;CS8629;CS8632;CS0067;CS0169;CS0414;CS0649;CS1998;CS4014;CS0108;CS0114;CS8765;CS8767;CS8619;CS8634;CS8766;CS8622;CS8605</NoWarn>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Version Condition="'$(Version)' == ''">0.1.3</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.24" />
+    <ProjectReference Include="..\NetMonitor.Shared\NetMonitor.Shared.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="..\NetMonitor.App\Assets\world.map" Link="Assets\world.map" />
+    <AvaloniaResource Include="..\NetMonitor.App\Assets\countries.csv" Link="Assets\countries.csv" />
+    <AvaloniaResource Include="..\NetMonitor.App\Assets\NetMonitor.ico" Link="Assets\NetMonitor.ico" />
+    <EmbeddedResource Include="Assets\*" LogicalName="LinuxAssets/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\NetMonitor.App\Assets\world.map;..\NetMonitor.App\Assets\countries.csv;..\NetMonitor.App\Assets\NetMonitor.ico" LogicalName="NetMonitor/Assets/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\NetMonitor.App\*.xaml" LogicalName="NetMonitor/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\NetMonitor.App\Views\*.xaml" LogicalName="NetMonitor/Views/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\NetMonitor.App\Themes\*.xaml" LogicalName="NetMonitor/Themes/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <LinuxPortSource Include="..\NetMonitor.App\*.cs;..\NetMonitor.App\Controls\*.cs;..\NetMonitor.App\Views\*.cs;..\NetMonitor.App\Infrastructure\*.cs"
+                     Exclude="..\NetMonitor.App\AssemblyInfo.cs;..\NetMonitor.App\Infrastructure\GpuAdapters.cs;..\NetMonitor.App\Infrastructure\HardwareMonitor.cs;..\NetMonitor.App\Infrastructure\IconCache.cs;..\NetMonitor.App\Infrastructure\ServiceClient.cs;..\NetMonitor.App\Infrastructure\ServiceControl.cs;..\NetMonitor.App\Infrastructure\StartupEntry.cs;..\NetMonitor.App\Infrastructure\TrayIcon.cs;..\NetMonitor.App\TaskbarMeter.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NetMonitor.Linux.UiTests" />
+  </ItemGroup>
+  <Import Project="../LinuxPort.targets" />
+  <Import Project="XamlGen.targets" />
+</Project>

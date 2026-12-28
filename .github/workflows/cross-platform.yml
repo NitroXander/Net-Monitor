@@ -1,0 +1,283 @@
+name: Linux and Android
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-platform-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nftables iproute2 curl libfontconfig1 libx11-6 libice6 libsm6 libxrandr2 libxi6 libxcursor1 libxext6 fonts-dejavu-core xvfb xauth x11-utils dbus-x11
+
+      - name: Build and run portable tests
+        run: |
+          dotnet build NetMonitor.CrossPlatform.slnx -c Release
+          dotnet src/NetMonitor.Linux/bin/Release/net10.0/netmonitor-service.dll --self-test
+          dotnet build tests/NetMonitor.Linux.UiTests -c Release
+
+      - name: Run desktop UI tests
+        run: dotnet tests/NetMonitor.Linux.UiTests/bin/Release/net10.0/NetMonitor.Linux.UiTests.dll artifacts/linux-ui
+
+      - name: Check packaging scripts
+        run: |
+          for script in src/NetMonitor.Linux/packaging/*.sh; do sh -n "$script"; done
+          python tools/build-linux.py --help >/dev/null
+
+      - name: Build packages
+        run: |
+          python tools/build-linux.py --arch ${{ matrix.arch }}
+          python tools/verify-linux-packages.py --arch ${{ matrix.arch }}
+          dpkg-deb --info artifacts/linux/*.deb
+
+      - name: Test monitoring, firewall and IPC permissions
+        run: |
+          mkdir -p /tmp/netmonitor-test
+          tar -xzf artifacts/linux/NetMonitor-*-linux-${{ matrix.arch }}.tar.gz -C /tmp/netmonitor-test
+          dir=$(find /tmp/netmonitor-test -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          chmod 755 /tmp/netmonitor-test
+          sudo env "PATH=$PATH" DOTNET_ROOT="$DOTNET_ROOT" python3 tools/test-linux-integration.py "$dir/netmonitor-service" \
+            --ui-tests tests/NetMonitor.Linux.UiTests/bin/Release/net10.0/NetMonitor.Linux.UiTests.dll \
+            --ui-output artifacts/linux-ui-service
+          sudo chown -R "$(id -u):$(id -g)" artifacts
+
+      - name: Install Debian package and smoke-test desktop UI
+        run: |
+          sudo dpkg -i artifacts/linux/*.deb
+          dpkg -s netmonitor
+          for attempt in $(seq 1 30); do
+            if sudo /opt/netmonitor/netmonitor-service --request snapshot >/tmp/netmonitor-snapshot.json 2>/dev/null; then break; fi
+            sleep 1
+          done
+          sudo systemctl is-active --no-pager netmonitor.service || sudo journalctl -u netmonitor.service --no-pager -n 100
+          sudo systemctl is-active --quiet netmonitor.service
+          sudo /opt/netmonitor/netmonitor-service --request snapshot >/tmp/netmonitor-snapshot.json
+
+          # Exercise domain blocking under the installed systemd sandbox.
+          cp /etc/hosts /tmp/netmonitor-hosts-before
+          sudo python3 - <<'PY'
+          import json, socket
+          def call(op, **kw):
+              with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                  s.connect('/run/netmonitor/netmonitor.sock')
+                  s.sendall((json.dumps({'op': op, **kw}) + '\n').encode())
+                  r = json.loads(s.makefile('rb').readline())
+                  assert r.get('ok'), r
+                  return r
+          settings = call('getSettings')['settings']
+          settings['blockedDomains'] = ['blocked-netmonitor-test.example']
+          call('setSettings', settings=settings)
+          import time
+          for _ in range(20):
+              if 'blocked-netmonitor-test.example' in open('/etc/hosts').read():
+                  break
+              time.sleep(0.5)
+          else:
+              raise SystemExit('The installed service could not update /etc/hosts')
+          PY
+
+          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -c '
+            /opt/netmonitor/netmonitor &
+            ui=$!
+            sleep 8
+            if ! kill -0 "$ui" 2>/dev/null; then exit 1; fi
+            xwininfo -root -tree | grep -i netmonitor
+            result=$?
+            kill "$ui" || true
+            exit "$result"
+          ' >/tmp/netmonitor-ui.log 2>&1 || { cat /tmp/netmonitor-ui.log; exit 1; }
+
+          sudo dpkg -P netmonitor
+          test ! -e /opt/netmonitor/netmonitor-service
+          if grep -q 'blocked-netmonitor-test.example' /etc/hosts; then
+            echo "Uninstall left NetMonitor entries in /etc/hosts"
+            exit 1
+          fi
+
+      - name: Install and remove tarball
+        run: |
+          dir=$(find /tmp/netmonitor-test -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          sudo "$dir/install.sh" --user "$(id -un)"
+          sudo systemctl is-active --quiet netmonitor.service
+          sudo /opt/netmonitor/uninstall.sh --purge
+          test ! -e /opt/netmonitor
+
+      - name: Collect service logs on failure
+        if: failure()
+        run: |
+          mkdir -p artifacts/linux-logs
+          sudo journalctl -u netmonitor.service --no-pager -n 200 > artifacts/linux-logs/service.log || true
+          cp /tmp/netmonitor-ui.log artifacts/linux-logs/ 2>/dev/null || true
+
+      - name: Upload Linux test screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetMonitor-linux-tests-${{ matrix.arch }}
+          path: |
+            artifacts/linux-ui/
+            artifacts/linux-ui-service/
+            artifacts/linux-logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetMonitor-linux-${{ matrix.arch }}
+          path: |
+            artifacts/linux/*.deb
+            artifacts/linux/*.tar.gz
+          if-no-files-found: error
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Android SDK packages
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$manager" ]; then
+            manager=$(ls "$sdk"/cmdline-tools/*/bin/sdkmanager | head -n 1)
+          fi
+          set +o pipefail
+          yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          set -o pipefail
+          "$manager" --sdk_root="$sdk" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+
+      - name: Build signed APK
+        id: build
+        env:
+          NETMONITOR_ANDROID_KEYSTORE_BASE64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.NETMONITOR_ANDROID_KEYSTORE_BASE64 || '' }}
+          NETMONITOR_ANDROID_KEYSTORE_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.NETMONITOR_ANDROID_KEYSTORE_PASSWORD || '' }}
+          NETMONITOR_ANDROID_KEY_ALIAS: ${{ secrets.NETMONITOR_ANDROID_KEY_ALIAS || 'netmonitor' }}
+          NETMONITOR_ANDROID_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.NETMONITOR_ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          if [ -z "$NETMONITOR_ANDROID_KEY_PASSWORD" ]; then unset NETMONITOR_ANDROID_KEY_PASSWORD; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] && [ -z "$NETMONITOR_ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::Android signing secrets are not configured. Build the APK locally with the existing signing key and attach it to the release."
+            exit 0
+          fi
+          python tools/build-android.py
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Android APK
+        if: steps.build.outputs.built == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetMonitor-android
+          path: artifacts/android/*.apk
+          if-no-files-found: error
+
+  release:
+    name: Attach packages to release
+    needs: [linux, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Attach to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c "import xml.etree.ElementTree as E; print(E.parse('Directory.Build.props').getroot().findtext('./PropertyGroup/Version'))")
+          if [ "v$version" != "$TAG" ]; then
+            echo "Tag $TAG does not match version $version."
+            exit 1
+          fi
+
+          cd release-files
+          shopt -s nullglob
+          packages=(*.deb *.tar.gz *.apk)
+          if [ ${#packages[@]} -eq 0 ]; then
+            echo "No cross-platform packages were found."
+            exit 1
+          fi
+          sha256sum "${packages[@]}" > SHA256SUMS-cross-platform.txt
+
+          find_release() {
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1
+          }
+
+          id=$(find_release || true)
+          if [ -z "$id" ]; then
+            gh release create "$TAG" --draft --title "$version" --generate-notes || true
+            for attempt in 1 2 3 4 5; do
+              id=$(find_release || true)
+              [ -n "$id" ] && break
+              sleep 3
+            done
+          fi
+          if [ -z "$id" ]; then
+            echo "Could not find or create release $TAG."
+            exit 1
+          fi
+
+          for file in "${packages[@]}" SHA256SUMS-cross-platform.txt; do
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" \
+              --jq ".[] | select(.name == \"$file\") | .id")
+            if [ -n "$existing" ]; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$existing"
+            fi
+            gh api -X POST \
+              -H "Content-Type: application/octet-stream" \
+              --input "$file" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$file" >/dev/null
+          done

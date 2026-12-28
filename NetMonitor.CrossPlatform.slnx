@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NetMonitor.Shared/NetMonitor.Shared.csproj" />
+    <Project Path="src/NetMonitor.Linux/NetMonitor.Linux.csproj" />
+    <Project Path="src/NetMonitor.CrossPlatform/NetMonitor.CrossPlatform.csproj" />
+  </Folder>
+</Solution>

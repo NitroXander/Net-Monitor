@@ -1,0 +1,94 @@
+<Project>
+  <!-- Adapts the original Windows sources at build time, leaving the Windows projects unchanged. -->
+  <UsingTask TaskName="NetMonitorPortSources" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Patches ParameterType="System.String" Required="true" />
+      <OutputDir ParameterType="System.String" Required="true" />
+      <Generated ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Using Namespace="System.Xml.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var generated = new List<ITaskItem>();
+        var patches = XDocument.Load(Patches).Root.Elements().ToList();
+        var used = new HashSet<XElement>();
+        Directory.CreateDirectory(OutputDir);
+
+        foreach (var source in Sources)
+        {
+            var path = source.GetMetadata("FullPath");
+            var name = source.GetMetadata("PortName");
+            if (string.IsNullOrEmpty(name)) name = Path.GetFileName(path);
+            var text = File.ReadAllText(path).Replace("\r\n", "\n");
+            foreach (var patch in patches)
+            {
+                var file = (string)patch.Attribute("file") ?? "*";
+                var match = file == "*" || file.Split(';').Any(f =>
+                    f == name || (f.EndsWith("*") && name.StartsWith(f.Substring(0, f.Length - 1), StringComparison.Ordinal)));
+                if (!match) continue;
+                used.Add(patch);
+                var kind = patch.Name.LocalName;
+                if (kind == "replace" || kind == "regex")
+                {
+                    var from = (patch.Element("from") == null ? "" : patch.Element("from").Value).Replace("\r\n", "\n");
+                    var to = (patch.Element("to") == null ? "" : patch.Element("to").Value).Replace("\r\n", "\n");
+                    bool found = kind == "regex" ? Regex.IsMatch(text, from, RegexOptions.Singleline) : text.Contains(from);
+                    if (!found && file != "*" && (string)patch.Attribute("optional") != "true")
+                    {
+                        Log.LogError("Linux port patch did not match in " + name + ": " + from);
+                        continue;
+                    }
+                    text = kind == "regex" ? Regex.Replace(text, from, m => to, RegexOptions.Singleline) : text.Replace(from, to);
+                }
+                else if (kind == "range")
+                {
+                    var from = patch.Element("from").Value.Replace("\r\n", "\n");
+                    var until = patch.Element("until") == null ? null : patch.Element("until").Value.Replace("\r\n", "\n");
+                    var to = patch.Element("to") == null ? "" : patch.Element("to").Value.Replace("\r\n", "\n");
+                    int a = text.IndexOf(from, StringComparison.Ordinal);
+                    int b = a < 0 ? -1 : until == null ? text.Length : text.IndexOf(until, a + from.Length, StringComparison.Ordinal);
+                    if (a < 0 || b < 0)
+                    {
+                        Log.LogError("Linux port range did not match in " + name + ": " + from);
+                        continue;
+                    }
+                    text = text.Substring(0, a) + to + text.Substring(b);
+                }
+            }
+
+            var output = Path.Combine(OutputDir, name.Replace('/', '_').Replace('\\', '_'));
+            if (!File.Exists(output) || File.ReadAllText(output) != text)
+                File.WriteAllText(output, text, new UTF8Encoding(false));
+            generated.Add(new TaskItem(output));
+        }
+
+        foreach (var patch in patches)
+            if (!used.Contains(patch))
+                Log.LogError("Linux port patch refers to an unused file: " + (string)patch.Attribute("file"));
+
+        Generated = generated.ToArray();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="PrepareLinuxPort" BeforeTargets="CoreCompile;BeforeCompile;PrepareForBuild">
+    <NetMonitorPortSources Sources="@(LinuxPortSource)" Patches="$(MSBuildProjectDirectory)/LinuxPort.xml"
+                           OutputDir="$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)linux-port/">
+      <Output TaskParameter="Generated" ItemName="_LinuxPortGenerated" />
+    </NetMonitorPortSources>
+    <ItemGroup>
+      <Compile Remove="@(_LinuxPortPrevious)" />
+      <Compile Include="@(_LinuxPortGenerated)" />
+      <_LinuxPortPrevious Remove="@(_LinuxPortPrevious)" />
+      <_LinuxPortPrevious Include="@(_LinuxPortGenerated)" />
+    </ItemGroup>
+  </Target>
+</Project>

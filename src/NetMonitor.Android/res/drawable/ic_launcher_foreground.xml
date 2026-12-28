@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The central 72dp is the visible part of an adaptive icon. -->
+    <group android:scaleX="2.25" android:scaleY="2.25" android:translateX="18" android:translateY="18">
+        <path android:fillColor="#00000000" android:strokeColor="#F4C430" android:strokeWidth="3"
+            android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M5,21L11,14L16,18L22,8L27,12" />
+        <path android:fillColor="#00000000" android:strokeColor="#E8467C" android:strokeWidth="3"
+            android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M5,25L11,22L16,24L22,18L27,21" />
+    </group>
+</vector>

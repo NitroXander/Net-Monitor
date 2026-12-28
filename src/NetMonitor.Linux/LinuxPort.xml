@@ -1,0 +1,131 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Port>
+  <replace file="ServiceRuntime.cs">
+    <from>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetMonitor")</from>
+    <to>"/var/lib/netmonitor"</to>
+  </replace>
+  <replace file="ServiceRuntime.cs">
+    <from>internal sealed class ServiceRuntime</from>
+    <to>internal sealed partial class ServiceRuntime</to>
+  </replace>
+  <replace file="ServiceRuntime.cs">
+    <from>_store = new UsageStore(Path.Combine(dataDirectory, "netmonitor.db"));</from>
+    <to>_store = new UsageStore(Path.Combine(dataDirectory, "netmonitor.db"));
+        NetMonitor.Linux.LinuxPlatform.Attach(_store, dataDirectory);</to>
+  </replace>
+  <replace file="ServiceRuntime.cs">
+    <from>        Engine.Start(capture);
+        if (capture)</from>
+    <to>        NetMonitor.Linux.LinuxPlatform.RestoreFirewall();
+        Engine.Start(capture);
+        if (capture)</to>
+  </replace>
+  <replace file="ServiceRuntime.cs">
+    <from>        _protection.OnSettingsChanged(previous, settings);</from>
+    <to>        NetMonitor.Linux.LinuxPlatform.SettingsChanged(settings);
+        _protection.OnSettingsChanged(previous, settings);</to>
+  </replace>
+  <replace file="ServiceRuntime.cs">
+    <from>        if (mode is &lt; AppModes.Allow or &gt; AppModes.Max)</from>
+    <to>        if (appKey is not null &amp;&amp; mode != AppModes.Allow &amp;&amp; _store.App(appKey)?.Path == Environment.ProcessPath)
+            return Response.Fail("The NetMonitor service cannot be restricted.");
+        if (mode is &lt; AppModes.Allow or &gt; AppModes.Max)</to>
+  </replace>
+  <replace file="MonitorEngine.cs">
+    <from>internal sealed class MonitorEngine</from>
+    <to>internal sealed partial class MonitorEngine</to>
+  </replace>
+  <replace file="MonitorEngine.cs">
+    <from>    private static bool IsSystemPath(string path)
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        return path.StartsWith(windows + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+               path.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
+    }</from>
+    <to>    private static bool IsSystemPath(string path) =&gt; NetMonitor.Linux.LinuxPlatform.IsSystemPath(path);</to>
+  </replace>
+  <replace file="MonitorEngine.cs">
+    <from>instead of Windows, so</from>
+    <to>instead of the Linux resolver, so</to>
+  </replace>
+  <replace file="MonitorEngine.cs">
+    <from>turn off Remote Desktop in Windows Settings &gt; System &gt; Remote Desktop.</from>
+    <to>turn off Remote Desktop on this Linux system.</to>
+  </replace>
+  <replace file="MonitorEngine.cs">
+    <from>    private void Tick()
+    {
+        var flows</from>
+    <to>    private void Tick()
+    {
+        NetMonitor.Linux.LinuxPlatform.Tick();
+        var flows</to>
+  </replace>
+  <replace file="MonitorEngine.cs">
+    <from>        if (flow.LocalPort == 3389)</from>
+    <to>        if (flow.LocalPort == 3389 &amp;&amp; flow.Protocol == 6)</to>
+  </replace>
+  <replace file="ConnectionTracker.cs">
+    <from>Path.GetFileName(path).Equals("svchost.exe", StringComparison.OrdinalIgnoreCase)</from>
+    <to>Path.GetFileName(path) is "systemd-resolved" or "systemd-resolve" or "dnsmasq" or "unbound" or "NetworkManager"</to>
+  </replace>
+  <range file="NetworkWatcher.cs">
+    <from>    private static string? ProfileName(string routerMac)</from>
+    <until>    [GeneratedRegex</until>
+    <to>    private static string? ProfileName(string routerMac) =&gt; null;
+
+    private static string? WifiName(NetworkInterface nic)
+    {
+        if (!Directory.Exists($"/sys/class/net/{nic.Name}/wireless"))
+            return null;
+        try
+        {
+            var output = NetMonitor.Linux.Native.Run("iw", ["dev", nic.Name, "link"], timeoutMs: 3000);
+            var match = SsidLine().Match(output);
+            return match.Success ? match.Groups[1].Value : null;
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
+</to>
+  </range>
+  <replace file="AppFileChecker.cs">
+    <from>    public static bool IsWindowsFile(string path) =&gt;
+        path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);</from>
+    <to>    public static bool IsWindowsFile(string path) =&gt; NetMonitor.Linux.LinuxPlatform.IsSystemPath(path);</to>
+  </replace>
+  <range file="AppFileChecker.cs">
+    <from>    private static unsafe bool HasValidSignature(string path)</from>
+    <until>    public void Dispose()</until>
+    <to>    private static bool HasValidSignature(string path) =&gt; false;
+
+</to>
+  </range>
+  <replace file="ProtectionManager.cs">
+    <from>    public static readonly string HostsPath =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts");</from>
+    <to>    public static string HostsPath =&gt; NetMonitor.Linux.LinuxPlatform.HostsPath;</to>
+  </replace>
+  <replace file="ProtectionManager.cs">
+    <from>    [LibraryImport("dnsapi.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DnsFlushResolverCache();</from>
+    <to>    private static bool DnsFlushResolverCache()
+    {
+        try { NetMonitor.Linux.Native.Run("resolvectl", ["flush-caches"], timeoutMs: 3000); return true; }
+        catch (Exception) { return false; }
+    }</to>
+  </replace>
+  <replace file="MonitorEngine.cs">
+    <from>        id = _store.InsertApp(app, now);
+        _appIds[app.Key] = id;</from>
+    <to>        var existing = _store.App(app.Key);
+        id = _store.InsertApp(app, now);
+        _appIds[app.Key] = id;
+        if (existing is not null)
+            return id;</to>
+  </replace>
+</Port>

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NetMonitor
+Comment=Monitor network traffic and control application access
+Exec=/opt/netmonitor/netmonitor
+Icon=netmonitor
+Terminal=false
+Categories=Network;Monitor;Security;
+StartupWMClass=netmonitor

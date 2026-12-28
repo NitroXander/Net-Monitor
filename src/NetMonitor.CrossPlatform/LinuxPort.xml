@@ -1,0 +1,261 @@
+<patches>
+  <replace file="GraphView.xaml.cs">
+    <from>Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true })</from>
+    <to>NetMonitor.App.Infrastructure.LinuxDesktop.Open(e.Uri.AbsoluteUri)</to>
+  </replace>
+  <replace file="HostInfoWindow.cs">
+    <from>Process.Start(new ProcessStartInfo($"https://rdap.org/ip/{_ip}") { UseShellExecute = true })</from>
+    <to>NetMonitor.App.Infrastructure.LinuxDesktop.Open($"https://rdap.org/ip/{_ip}")</to>
+  </replace>
+  <replace file="MainWindow.xaml.cs">
+    <from>Process.Start(new ProcessStartInfo(ProjectUrl) { UseShellExecute = true })</from>
+    <to>NetMonitor.App.Infrastructure.LinuxDesktop.Open(ProjectUrl)</to>
+  </replace>
+  <replace file="SettingsWindow.xaml.cs">
+    <from>Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true })</from>
+    <to>NetMonitor.App.Infrastructure.LinuxDesktop.Open(folder)</to>
+  </replace>
+  <replace file="SettingsWindow.xaml.cs">
+    <from>Process.Start(new ProcessStartInfo("https://www.virustotal.com/gui/join-us") { UseShellExecute = true })</from>
+    <to>NetMonitor.App.Infrastructure.LinuxDesktop.Open("https://www.virustotal.com/gui/join-us")</to>
+  </replace>
+  <replace file="SettingsWindow.xaml.cs">
+    <from>Process.Start(new ProcessStartInfo(ProjectUrl) { UseShellExecute = true })</from>
+    <to>NetMonitor.App.Infrastructure.LinuxDesktop.Open(ProjectUrl)</to>
+  </replace>
+  <replace file="UpdateChecker.cs">
+    <from>Process.Start(new ProcessStartInfo(url ?? ReleasesUrl) { UseShellExecute = true })</from>
+    <to>NetMonitor.App.Infrastructure.LinuxDesktop.Open(url ?? ReleasesUrl)</to>
+  </replace>
+  <replace file="App.xaml.cs">
+    <from>        _mutex = new Mutex(true, MutexName, out var isFirstInstance);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        if (!isFirstInstance)
+        {
+            _showSignal.Set();
+            Shutdown();
+            return;
+        }</from>
+    <to>        if (!LinuxSingleInstance.Acquire())
+        {
+            Shutdown();
+            return;
+        }</to>
+  </replace>
+  <replace file="App.xaml.cs">
+    <from>        ThreadPool.RegisterWaitForSingleObject(_showSignal!,
+            (_, _) =&gt; Dispatcher.BeginInvoke(ShowMainWindow), null, Timeout.Infinite, executeOnlyOnce: false);</from>
+    <to>        LinuxSingleInstance.OnShow(() =&gt; Dispatcher.BeginInvoke(ShowMainWindow));</to>
+  </replace>
+  <range file="App.xaml.cs">
+    <from>    internal void ReleaseSingleInstance()</from>
+    <until>    public void ShowMainWindow()</until>
+    <to>    internal void ReleaseSingleInstance() =&gt; LinuxSingleInstance.Release();
+
+</to>
+  </range>
+  <replace file="App.xaml.cs">
+    <from>        SetProcessWorkingSetSize(System.Diagnostics.Process.GetCurrentProcess().Handle, -1, -1);</from>
+    <to />
+  </replace>
+  <replace file="App.xaml.cs">
+    <from>    [DllImport("kernel32.dll")]
+    private static extern bool SetProcessWorkingSetSize(IntPtr process, nint minimum, nint maximum);</from>
+    <to />
+  </replace>
+  <replace file="App.xaml.cs">
+    <from>        _tray?.Dispose();
+        _mutex?.Dispose();
+        base.OnExit(e);</from>
+    <to>        _tray?.Dispose();
+        LinuxSingleInstance.Release();
+        base.OnExit(e);</to>
+  </replace>
+  <range file="ThemeManager.cs">
+    <from>    public static void ApplyWindowEffects(Window window)</from>
+    <until>/// &lt;summary&gt;Frozen brushes and pens</until>
+    <to>    public static void ApplyWindowEffects(Window window)
+    {
+        if (!s_initialized.Contains(window))
+        {
+            s_initialized.Add(window);
+            window.Native.PropertyChanged += (_, e) =&gt;
+            {
+                if (e.Property == Avalonia.Controls.TopLevel.ActualTransparencyLevelProperty)
+                    ApplyBackdrop(window);
+            };
+            window.Closed += (_, _) =&gt; s_initialized.Remove(window);
+            WindowChrome.SetWindowChrome(window, new WindowChrome
+            {
+                CaptionHeight = WindowChrome.GetWindowChrome(window)?.CaptionHeight ?? 56,
+                ResizeBorderThickness = new Thickness(6),
+                GlassFrameThickness = new Thickness(-1),
+                CornerRadius = new CornerRadius(0),
+                UseAeroCaptionButtons = false,
+            });
+            window.SetResourceReference(Control.BackgroundProperty, "BgBrush");
+        }
+
+        window.Native.TransparencyLevelHint = SeeThrough &amp;&amp; Transparency == 0
+            ? [Avalonia.Controls.WindowTransparencyLevel.AcrylicBlur, Avalonia.Controls.WindowTransparencyLevel.Blur, Avalonia.Controls.WindowTransparencyLevel.Transparent]
+            : [Avalonia.Controls.WindowTransparencyLevel.Transparent];
+        ApplyBackdrop(window);
+        ApplyTitleBar(window);
+
+        if (VisualTreeHelper.GetChildrenCount(window) &gt; 0 &amp;&amp; VisualTreeHelper.GetChild(window, 0) is UIElement root)
+        {
+            root.Opacity = 1 - Transparency / 100.0;
+        }
+        else if (!s_pendingOpacity.Contains(window))
+        {
+            s_pendingOpacity.Add(window);
+            window.ContentRendered += (_, _) =&gt;
+            {
+                s_pendingOpacity.Remove(window);
+                ApplyWindowEffects(window);
+            };
+        }
+    }
+
+    private static readonly HashSet&lt;Window&gt; s_initialized = new();
+    private static readonly HashSet&lt;Window&gt; s_pendingOpacity = new();
+
+    private static void ApplyBackdrop(Window window)
+    {
+        var actual = window.Native.ActualTransparencyLevel;
+        bool blurred = actual == Avalonia.Controls.WindowTransparencyLevel.Blur ||
+                       actual == Avalonia.Controls.WindowTransparencyLevel.AcrylicBlur;
+        // Approximate the Windows acrylic backdrop on desktops that do not provide blur.
+        window.Native.Background = SeeThrough &amp;&amp; Transparency == 0 &amp;&amp; !blurred
+            ? new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#E8EFF5"))
+            : Avalonia.Media.Brushes.Transparent;
+    }
+
+    private static bool SystemUsesLightTheme()
+    {
+        var variant = Avalonia.Application.Current?.PlatformSettings?.GetColorValues().ThemeVariant;
+        return variant == Avalonia.Platform.PlatformThemeVariant.Light;
+    }
+
+    public static void ApplyTitleBar(Window window)
+    {
+        window.Native.RequestedThemeVariant = Effective == AppTheme.Dark
+            ? Avalonia.Styling.ThemeVariant.Dark : Avalonia.Styling.ThemeVariant.Light;
+    }
+}
+
+</to>
+  </range>
+  <range file="ToastNotifier.cs">
+    <from>        SourceInitialized += (_, _) =&gt;
+        {
+            var handle = new WindowInteropHelper(this).Handle;</from>
+    <until>    private void Place()</until>
+    <to>    }
+
+</to>
+  </range>
+  <range file="ToastNotifier.cs">
+    <from>    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]</from>
+    <until>/// &lt;summary&gt;One notification:</until>
+    <to>}
+
+</to>
+  </range>
+  <replace file="FirewallView.xaml.cs">
+    <from>System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");</from>
+    <to>NetMonitor.App.Infrastructure.LinuxDesktop.Open(System.IO.Path.GetDirectoryName(path) ?? "/");</to>
+  </replace>
+  <replace file="FirewallView.xaml.cs">
+    <from>Path is null || !System.IO.Path.IsPathRooted(Path) || Path.StartsWith(WindowsFolder, StringComparison.OrdinalIgnoreCase)</from>
+    <to>Path is null || !System.IO.Path.IsPathRooted(Path) ||
+            new[] { "/sbin/", "/usr/sbin/", "/lib/", "/usr/lib/", "/lib64/", "/usr/lib64/", "/usr/libexec/", "/lib/systemd/" }
+                .Any(prefix =&gt; Path.StartsWith(prefix, StringComparison.Ordinal))</to>
+  </replace>
+  <range file="ThingsView.xaml.cs">
+    <from>    private static string? WifiName()</from>
+    <until>    private static string? ConnectedInterfaceName()</until>
+    <to>    private static string? WifiName()
+    {
+        var output = NetMonitor.App.Infrastructure.LinuxDesktop.Run("nmcli",
+            ["-t", "-f", "ACTIVE,SSID", "device", "wifi", "list", "--rescan", "no"], 1500);
+        if (output != null)
+        {
+            foreach (var line in output.Split('\n'))
+                if (line.StartsWith("yes:", StringComparison.Ordinal) &amp;&amp; line.Length &gt; 4)
+                    return line[4..].Replace("\\:", ":").Replace("\\\\", "\\");
+        }
+        try
+        {
+            if (Directory.Exists("/sys/class/net"))
+                foreach (var dir in Directory.EnumerateDirectories("/sys/class/net"))
+                {
+                    if (!Directory.Exists(Path.Combine(dir, "wireless"))) continue;
+                    var iw = NetMonitor.App.Infrastructure.LinuxDesktop.Run("iwgetid", ["-r", Path.GetFileName(dir)], 1000);
+                    if (!string.IsNullOrWhiteSpace(iw)) return iw.Trim();
+                }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return null;
+    }
+
+</to>
+  </range>
+  <replace file="SettingsWindow.xaml.cs">
+    <from>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetMonitor")</from>
+    <to>"/var/lib/netmonitor"</to>
+  </replace>
+  <replace file="UpdateInstaller.cs">
+    <from>TrimEnd('\\')</from>
+    <to>TrimEnd('/')</to>
+  </replace>
+  <replace file="UpdateInstaller.cs">
+    <from>"NetMonitor.Service.exe"</from>
+    <to>"netmonitor-service"</to>
+  </replace>
+  <replace file="UpdateInstaller.cs">
+    <from>"NetMonitor.exe"</from>
+    <to>"netmonitor"</to>
+  </replace>
+  <replace file="MainWindow.xaml.cs">
+    <from>Root.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);</from>
+    <to>Root.Margin = new Thickness(0);</to>
+  </replace>
+  <replace file="SettingsWindow.xaml.cs">
+    <from>Root.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);</from>
+    <to>Root.Margin = new Thickness(0);</to>
+  </replace>
+  <replace file="BlockedWindow.xaml.cs">
+    <from>stopped by the Windows firewall</from>
+    <to>stopped by the Linux firewall</to>
+  </replace>
+  <replace file="ConnectionsView.xaml.cs">
+    <from>Apps that look it up through Windows</from>
+    <to>Apps that look it up through the system DNS settings</to>
+  </replace>
+  <replace file="FirewallView.xaml.cs">
+    <from>"Windows and services"</from>
+    <to>"Linux and services"</to>
+  </replace>
+  <replace file="FirewallView.xaml.cs">
+    <from>every app, including Windows,</from>
+    <to>every app, including system services,</to>
+  </replace>
+  <replace file="MainWindow.xaml.cs">
+    <from>"Same as Windows"</from>
+    <to>"Same as system"</to>
+  </replace>
+  <replace file="MainWindow.xaml.cs">
+    <from>Install it as a Windows service</from>
+    <to>Install it as a Linux service</to>
+  </replace>
+  <replace file="MainWindow.xaml.cs">
+    <from>"Show speed on taskbar"</from>
+    <to>"Show speed on desktop"</to>
+  </replace>
+  <replace file="SettingsWindow.xaml.cs">
+    <from>firewall for Windows.</from>
+    <to>firewall for Linux.</to>
+  </replace>
+</patches>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../NetMonitor.Core/ByteFormat.cs" Link="Core/ByteFormat.cs" />
+    <Compile Include="../NetMonitor.Core/RateFormat.cs" Link="Core/RateFormat.cs" />
+    <Compile Include="../NetMonitor.Core/TrafficTypes.cs" Link="Core/TrafficTypes.cs" />
+    <Compile Include="../NetMonitor.Core/Protocol.cs" Link="Core/Protocol.cs" />
+  </ItemGroup>
+
+</Project>

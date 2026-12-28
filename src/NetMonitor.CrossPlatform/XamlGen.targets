@@ -1,0 +1,77 @@
+<Project>
+  <UsingTask TaskName="NetMonitorGenerateXaml" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <AppDir ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Xml.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var sb = new StringBuilder();
+        sb.AppendLine("// Generated from the original NetMonitor XAML.");
+        var controls = new HashSet<string>(new[] { "TrafficGraph", "TrafficGauge", "WorldMap", "TimelineStrip", "MetricChart" });
+        var primitives = new HashSet<string>(new[] { "Popup", "ToggleButton", "Thumb", "RepeatButton", "UniformGrid", "Track", "ScrollBar" });
+        foreach (var source in Sources)
+        {
+            var path = source.GetMetadata("FullPath");
+            var root = XDocument.Load(path).Root;
+            var cls = (string)root.Attribute(x + "Class");
+            if (string.IsNullOrEmpty(cls)) continue;
+            var baseDir = Path.GetFullPath(AppDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            var rel = path.Substring(baseDir.Length).Replace('\\', '/');
+            int dot = cls.LastIndexOf('.');
+            sb.AppendLine("namespace " + cls.Substring(0, dot));
+            sb.AppendLine("{");
+            sb.AppendLine("    public partial class " + cls.Substring(dot + 1));
+            sb.AppendLine("    {");
+            var seen = new HashSet<string>();
+            foreach (var e in root.Descendants())
+            {
+                var name = (string)e.Attribute(x + "Name") ?? (string)e.Attribute("Name");
+                if (string.IsNullOrEmpty(name)) continue;
+                if (e.Ancestors().Any(a => a.Name.LocalName == "ControlTemplate" || a.Name.LocalName == "DataTemplate" || a.Name.LocalName == "ItemsPanelTemplate"))
+                    continue;
+                if (!seen.Add(name)) continue;
+                var local = e.Name.LocalName;
+                var ns = e.Name.NamespaceName;
+                string type;
+                if (ns.StartsWith("clr-namespace:")) type = "global::" + ns.Substring(14).Split(';')[0] + "." + local;
+                else if (controls.Contains(local)) type = "global::NetMonitor.App.Controls." + local;
+                else if (primitives.Contains(local)) type = "global::System.Windows.Controls.Primitives." + local;
+                else if (local == "Ellipse" || local == "Rectangle" || local == "Path") type = "global::System.Windows.Shapes." + local;
+                else if (local == "Run" || local == "Hyperlink") type = "global::System.Windows.Documents." + local;
+                else if (local == "Window") type = "global::System.Windows.Window";
+                else type = "global::System.Windows.Controls." + local;
+                sb.AppendLine("        internal " + type + " " + name + " = null!;");
+            }
+            sb.AppendLine("        public void InitializeComponent() => global::System.Windows.XamlLoader.LoadComponent(this, \"" + rel + "\");");
+            sb.AppendLine("    }");
+            sb.AppendLine("}");
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));
+        var text = sb.ToString();
+        if (!File.Exists(OutputFile) || File.ReadAllText(OutputFile) != text)
+            File.WriteAllText(OutputFile, text, new UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="GenerateLinuxXaml" BeforeTargets="CoreCompile;BeforeCompile;PrepareForBuild">
+    <ItemGroup>
+      <_LinuxXaml Include="$(MSBuildProjectDirectory)/../NetMonitor.App/*.xaml;$(MSBuildProjectDirectory)/../NetMonitor.App/Views/*.xaml" />
+    </ItemGroup>
+    <NetMonitorGenerateXaml Sources="@(_LinuxXaml)" AppDir="$(MSBuildProjectDirectory)/../NetMonitor.App"
+                            OutputFile="$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)linux-xaml/XamlComponents.g.cs" />
+    <ItemGroup>
+      <Compile Remove="$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)linux-xaml/XamlComponents.g.cs" />
+      <Compile Include="$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)linux-xaml/XamlComponents.g.cs" />
+    </ItemGroup>
+  </Target>
+</Project>
