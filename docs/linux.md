@@ -13,19 +13,19 @@ The service runs under systemd. It captures packets with Linux packet sockets, a
 ## Install the Debian package
 
 ```bash
-sudo apt install ./netmonitor_0.1.3_amd64.deb
+sudo apt install ./netmonitor_0.2.0_amd64.deb
 sudo usermod -a -G netmonitor,netmonitor-admin "$USER"
 ```
 
-For ARM64, use `netmonitor_0.1.3_arm64.deb`. Log out and back in, then open **NetMonitor** from the applications menu or run `netmonitor`.
+For ARM64, use `netmonitor_0.2.0_arm64.deb`. Log out and back in, then open **NetMonitor** from the applications menu or run `netmonitor`.
 
 ## Install the tarball
 
 Install nftables first, for example with `sudo dnf install nftables` on Fedora or `sudo pacman -S nftables` on Arch Linux. The desktop app also needs fontconfig, X11, and a font such as DejaVu Sans.
 
 ```bash
-tar -xzf NetMonitor-0.1.3-linux-x64.tar.gz
-cd NetMonitor-0.1.3-linux-x64
+tar -xzf NetMonitor-0.2.0-linux-x64.tar.gz
+cd NetMonitor-0.2.0-linux-x64
 sudo ./install.sh --user "$USER"
 ```
 
@@ -34,7 +34,7 @@ Use `--read-only` together with `--user` to grant viewing access only. Log out a
 To verify downloaded packages:
 
 ```bash
-sha256sum -c SHA256SUMS-linux.txt
+sha256sum -c --ignore-missing SHA256SUMS-cross-platform.txt
 ```
 
 ## Permissions and files
@@ -62,7 +62,7 @@ journalctl -u netmonitor.service -f
 sudo /opt/netmonitor/netmonitor-service --request snapshot
 ```
 
-NetMonitor creates its own `inet netmonitor` nftables table. When firewall restrictions are active, traffic sent to the service is dropped if the service stops unexpectedly. A normal service shutdown removes the table. To remove NetMonitor's firewall rules and its section of `/etc/hosts` manually:
+NetMonitor creates its own `inet netmonitor` nftables table. While no restrictions are set, it briefly holds the first packet of each new outgoing connection to identify the application; this step lets traffic through if NetMonitor is unavailable. When firewall restrictions are active, traffic sent to the service is dropped if the service stops unexpectedly. A normal service shutdown removes the table. To remove NetMonitor's firewall rules and its section of `/etc/hosts` manually:
 
 ```bash
 sudo systemctl stop netmonitor.service

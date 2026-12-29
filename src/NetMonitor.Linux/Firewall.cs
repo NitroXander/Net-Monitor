@@ -128,7 +128,9 @@ internal sealed class Firewall : IDisposable
         public long Updated;
     }
 
-    private sealed record Delayed(uint Id, string App, bool Inbound, PacketInfo Packet);
+    private sealed record Delayed(uint Id, string App, bool Accepted, bool Inbound, PacketInfo Packet);
+    private const ushort NLM_F_REQUEST = 1, NLM_F_ACK = 4;
+    private long _lastVerdictError;
 
     public Firewall(ProcessScanner scanner, bool disabled = false)
     {
@@ -144,9 +146,21 @@ internal sealed class Firewall : IDisposable
         // Adding and deleting the table in one transaction replaces only NetMonitor's own table.
         b.AppendLine("add table inet netmonitor");
         b.AppendLine("delete table inet netmonitor");
-        if (!p.Active) return b.ToString();
-
         b.AppendLine("table inet netmonitor {");
+        if (!p.Active)
+        {
+            // Hold the first packet of new connections long enough to identify the application,
+            // so that very short connections are attributed too. Bypass leaves traffic flowing
+            // whenever this queue is unavailable.
+            b.AppendLine("  chain output {");
+            b.AppendLine("    type filter hook output priority filter - 5; policy accept;");
+            b.AppendLine("    oifname \"lo\" return");
+            b.AppendLine($"    meta l4proto {{ tcp, udp }} ct state new queue num {QueueNumber} bypass");
+            b.AppendLine("  }");
+            b.AppendLine("}");
+            return b.ToString();
+        }
+
         foreach (var inbound in new[] { false, true })
         {
             var name = inbound ? "input" : "output";
@@ -186,26 +200,60 @@ internal sealed class Firewall : IDisposable
             var previous = _policy;
             _policy = policy;
             if (_disabled) return;
+            if (!policy.Active)
+            {
+                StartMonitoring(policy, force);
+                Status = policy.Enabled ? "Active — no restrictions" : "Off";
+                return;
+            }
             try
             {
-                if (policy.Active) StartQueue();
+                if (_thread is { IsAlive: false }) StopQueue();
+                StartQueue();
                 var script = BuildRules(policy);
                 if (force || script != _lastScript)
                 {
                     Native.Run("nft", ["-f", "-"], script);
                     _lastScript = script;
                 }
-                if (!policy.Active) StopQueue();
-                Status = !policy.Enabled ? "Off" : policy.Active ? "Active (nftables)" : "Active — no restrictions";
+                Status = !policy.Enabled ? "Off" : "Active (nftables)";
             }
             catch (Exception ex)
             {
                 Status = "Firewall error: " + ex.Message;
                 _policy = previous;
-                if (!previous.Active && _lastScript is not null && _lastScript == BuildRules(previous))
+                if (!previous.Active && _lastScript is null)
                     StopQueue();
                 throw;
             }
+        }
+    }
+
+    private void StartMonitoring(Policy policy, bool force)
+    {
+        try
+        {
+            if (_thread is { IsAlive: false }) StopQueue();
+            StartQueue();
+            var script = BuildRules(policy);
+            if (force || script != _lastScript)
+            {
+                Native.Run("nft", ["-f", "-"], script);
+                _lastScript = script;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Connection attribution queue unavailable: " + ex.Message);
+            // Remove any enforcement rules before closing the queue.
+            try { RemoveTable(); }
+            catch (Exception removeError)
+            {
+                Log.Warn("Could not remove firewall table: " + removeError.Message);
+                return;
+            }
+            _lastScript = null;
+            StopQueue();
         }
     }
 
@@ -216,20 +264,12 @@ internal sealed class Firewall : IDisposable
             if (_disabled || _lastScript is null) return;
             try
             {
-                if (_policy.Active)
+                if (_thread is null || !_thread.IsAlive)
                 {
-                    if (_thread is null || !_thread.IsAlive)
-                    {
-                        StopQueue();
-                        StartQueue();
-                    }
-                    Native.Run("nft", ["list", "table", "inet", "netmonitor"]);
+                    StopQueue();
+                    StartQueue();
                 }
-                else
-                {
-                    // Disabled firewall: nothing should be present.
-                    return;
-                }
+                Native.Run("nft", ["list", "table", "inet", "netmonitor"]);
             }
             catch (Exception ex)
             {
@@ -268,7 +308,7 @@ internal sealed class Firewall : IDisposable
             var flags = new byte[4];
             BinaryPrimitives.WriteUInt32BigEndian(flags, 4); // NFQA_CFG_F_GSO
             var seq = ++_sequence;
-            var message = Message(2, seq, 1 | 4, [(1, cmd), (2, parms), (3, max), (4, flags), (5, flags)]);
+            var message = Message(2, seq, NLM_F_REQUEST | NLM_F_ACK, [(1, cmd), (2, parms), (3, max), (4, flags), (5, flags)]);
             SendTo(fd, message);
 
             var buffer = new byte[65536];
@@ -355,6 +395,15 @@ internal sealed class Firewall : IDisposable
                     var type = BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(off + 4));
                     if (type == ((3 << 8) | 0) && len >= 20)
                         Handle(buffer.AsSpan(off, len));
+                    else if (type == 2 && len >= 20 && Environment.TickCount64 - _lastVerdictError > 10000)
+                    {
+                        var error = BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(off + 16));
+                        if (error is not (0 or -2)) // ENOENT: the packet is already gone
+                        {
+                            _lastVerdictError = Environment.TickCount64;
+                            Log.Warn("NFQUEUE rejected a verdict: " + new Win32Exception(-error).Message);
+                        }
+                    }
                     off += Align(len);
                 }
             }
@@ -397,42 +446,38 @@ internal sealed class Firewall : IDisposable
             if (!Packets.TryParse(payload, Math.Max(capLen, payload.Length), out var packet))
             {
                 // Unparseable packets are allowed only when no global restriction is active.
-                accept = !_policy.BlockAll && !_policy.AskToConnect;
+                var current = _policy;
+                accept = !current.Active || (!current.BlockAll && !current.AskToConnect);
                 Verdict(id, accept);
                 return;
             }
             var inbound = hook == NF_INET_LOCAL_IN;
             if (!inbound && hook != NF_INET_LOCAL_OUT)
             {
-                Verdict(id, false);
+                Verdict(id, !_policy.Active);
                 return;
             }
-            var local = inbound ? packet.Destination : packet.Source;
             var remote = inbound ? packet.Source : packet.Destination;
             var lp = inbound ? packet.DestinationPort : packet.SourcePort;
-            var rp = inbound ? packet.SourcePort : packet.DestinationPort;
 
             var policy = _policy;
             ProcessInfo? process = null;
-            if (packet.Protocol is 6 or 17)
+            // Firewall direction follows the side that opened the connection, as on Windows.
+            var accepted = inbound;
+            if (packet.Protocol is 6 or 17 && lp != 0)
             {
-                var table = _scanner.Current;
-                var socket = table.Find(packet.Protocol, local, lp, remote, rp);
-                if (socket?.Process is null)
-                {
-                    table = _scanner.Refresh(maxAgeMs: 30);
-                    socket = table.Find(packet.Protocol, local, lp, remote, rp);
-                }
-                process = socket?.Process;
+                var flow = FlowOwners.Resolve(_scanner, packet, inbound);
+                process = flow.Owner;
+                accepted = flow.Accepted;
             }
 
-            if (process is not null && process.Pid == Environment.ProcessId)
+            if (!policy.Active || (process is not null && process.Pid == Environment.ProcessId))
             {
                 Verdict(id, true);
                 return;
             }
 
-            var decision = policy.Evaluate(process?.Key, inbound, remote);
+            var decision = policy.Evaluate(process?.Key, accepted, remote);
             if (decision == Policy.Decision.Ask && process is not null)
                 NewApp?.Invoke(process);
 
@@ -467,7 +512,9 @@ internal sealed class Firewall : IDisposable
                         else
                         {
                             var wait = -bucket.Tokens / bytesPerSecond;
-                            if (wait > 0.5 || _delayed.Count >= 2048)
+                            // Admit large coalesced packets so that low limits do not stall the transfer.
+                            var limit = Math.Max(0.75, 2.0 * packet.Length / bytesPerSecond);
+                            if (wait > limit || _delayed.Count >= 2048)
                             {
                                 bucket.Tokens += packet.Length;
                                 VerdictLocked(id, false);
@@ -475,7 +522,7 @@ internal sealed class Firewall : IDisposable
                             else
                             {
                                 var due = now + (long)(wait * Stopwatch.Frequency);
-                                _delayed.Enqueue(new Delayed(id, process.Key, inbound, packet), due);
+                                _delayed.Enqueue(new Delayed(id, process.Key, accepted, inbound, packet), due);
                             }
                         }
                     }
@@ -487,7 +534,7 @@ internal sealed class Firewall : IDisposable
         catch (Exception ex)
         {
             Log.Error("Firewall decision failed", ex);
-            Verdict(id, false);
+            Verdict(id, !_policy.Active);
         }
     }
 
@@ -504,7 +551,7 @@ internal sealed class Firewall : IDisposable
                     {
                         _delayed.Dequeue();
                         var remote = item.Inbound ? item.Packet.Source : item.Packet.Destination;
-                        var allow = _policy.Evaluate(item.App, item.Inbound, remote) == Policy.Decision.Allow;
+                        var allow = _policy.Evaluate(item.App, item.Accepted, remote) == Policy.Decision.Allow;
                         VerdictLocked(item.Id, allow);
                     }
                 }
@@ -525,10 +572,16 @@ internal sealed class Firewall : IDisposable
     private void VerdictLocked(uint id, bool accept)
     {
         if (_fd < 0) return;
+        SendTo(_fd, VerdictMessage(id, accept));
+    }
+
+    internal static byte[] VerdictMessage(uint id, bool accept)
+    {
         var v = new byte[8];
         BinaryPrimitives.WriteUInt32BigEndian(v, accept ? 1u : 0u);
         BinaryPrimitives.WriteUInt32BigEndian(v.AsSpan(4), id);
-        SendTo(_fd, Message(1, 0, 0, [(2, v)]));
+        // The kernel silently ignores netfilter messages that are not marked as requests.
+        return Message(1, 0, NLM_F_REQUEST, [(2, v)]);
     }
 
     private static int Align(int n) => (n + 3) & ~3;

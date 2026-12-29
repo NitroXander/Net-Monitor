@@ -227,17 +227,179 @@ internal sealed class SocketTable
 internal sealed class ProcessScanner
 {
     public const string Unknown = "unknown";
+    private static readonly (string File, int Protocol, bool V6)[] Tables =
+        [("tcp", 6, false), ("tcp6", 6, true), ("udp", 17, false), ("udp6", 17, true)];
     private readonly object _gate = new();
-    private SocketTable _table = new();
+    private volatile SocketTable _table = new();
     private long _lastRefresh;
     private long _lastFullFdScan;
     private Dictionary<ulong, ProcessInfo> _owners = [];
-    private Dictionary<int, ProcessInfo> _processes = [];
+    private readonly HashSet<ulong> _orphans = [];
+    private readonly List<int> _recent = [];
+    private readonly byte[] _link = new byte[64];
     private readonly string _proc;
 
     public ProcessScanner(string proc = "/proc") => _proc = proc;
 
-    public SocketTable Current { get { lock (_gate) return _table; } }
+    public SocketTable Current => _table;
+
+    /// <summary>Finds the owner of one connection, reading only what that connection needs.</summary>
+    public SocketEntry? Lookup(int protocol, IPAddress local, int localPort, IPAddress remote, int remotePort)
+    {
+        lock (_gate)
+        {
+            var table = new SocketTable();
+            var list = table.All;
+            var hex = ":" + localPort.ToString("X4", CultureInfo.InvariantCulture) + " ";
+            var v6 = local.AddressFamily == AddressFamily.InterNetworkV6;
+            foreach (var (file, proto, isV6) in Tables)
+            {
+                // Dual-stack IPv6 sockets can carry IPv4 traffic.
+                if (proto != protocol || (v6 && !isV6)) continue;
+                try
+                {
+                    foreach (var line in File.ReadLines(Path.Combine(_proc, "net", file)))
+                    {
+                        if (!line.Contains(hex, StringComparison.OrdinalIgnoreCase)) continue;
+                        var s = ParseSocket(line, proto);
+                        if (s is not null && s.LocalPort == localPort && s.Inode != 0) list.Add(s);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            if (list.Count == 0) return null;
+            table.ByPort[(protocol, localPort)] = list;
+            var socket = table.Find(protocol, local, localPort, remote, remotePort);
+            if (socket is null) return null;
+
+            var now = Environment.TickCount64;
+            if (now - _lastFullFdScan > 10000)
+            {
+                _lastFullFdScan = now;
+                _orphans.Clear();
+                if (_owners.Count > 20000) _owners.Clear();
+            }
+            if (_owners.TryGetValue(socket.Inode, out var owner))
+                socket.Process = owner;
+            else if (!_orphans.Contains(socket.Inode))
+            {
+                var missing = new HashSet<ulong> { socket.Inode };
+                ScanDescriptors(missing, new Dictionary<uint, bool> { [socket.Uid] = true });
+                if (_owners.TryGetValue(socket.Inode, out owner)) socket.Process = owner;
+                else
+                {
+                    if (socket.Uid != 0) ScanDescriptors(missing, null);
+                    if (_owners.TryGetValue(socket.Inode, out owner)) socket.Process = owner;
+                    else _orphans.Add(socket.Inode);
+                }
+            }
+            return socket;
+        }
+    }
+
+    /// <summary>Whether a TCP listener is bound to this local port.</summary>
+    public bool IsListening(int localPort)
+    {
+        var hex = ":" + localPort.ToString("X4", CultureInfo.InvariantCulture) + " ";
+        foreach (var (file, proto, _) in Tables)
+        {
+            if (proto != 6) continue;
+            try
+            {
+                foreach (var line in File.ReadLines(Path.Combine(_proc, "net", file)))
+                {
+                    if (!line.Contains(hex, StringComparison.OrdinalIgnoreCase) || !line.Contains(" 0A ", StringComparison.Ordinal)) continue;
+                    if (ParseSocket(line, 6) is { State: "Listening" } s && s.LocalPort == localPort) return true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return false;
+    }
+
+    private void ScanDescriptors(HashSet<ulong> missing, Dictionary<uint, bool>? uids)
+    {
+        var recent = new HashSet<int>(_recent);
+        foreach (var pid in _recent.ToArray())
+        {
+            if (missing.Count == 0) return;
+            ScanProcess(pid, missing);
+        }
+        if (missing.Count == 0) return;
+
+        var pids = new List<int>();
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(_proc))
+                if (int.TryParse(Path.GetFileName(dir), NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && !recent.Contains(pid))
+                    pids.Add(pid);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        // Newer processes usually have higher IDs and are more likely to own new connections.
+        pids.Sort((x, y) => y.CompareTo(x));
+        foreach (var pid in pids)
+        {
+            if (missing.Count == 0) return;
+            if (uids is not null && !uids.ContainsKey(0) && !MayRunAs(pid, uids)) continue;
+            ScanProcess(pid, missing);
+        }
+    }
+
+    private bool MayRunAs(int pid, Dictionary<uint, bool> uids)
+    {
+        try
+        {
+            foreach (var line in File.ReadLines(Path.Combine(_proc, pid.ToString(CultureInfo.InvariantCulture), "status")))
+            {
+                if (!line.StartsWith("Uid:", StringComparison.Ordinal)) continue;
+                foreach (var part in line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Skip(1))
+                    if (uint.TryParse(part, out var uid) && uids.ContainsKey(uid)) return true;
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        return true;
+    }
+
+    private void ScanProcess(int pid, HashSet<ulong> missing)
+    {
+        ProcessInfo? info = null;
+        try
+        {
+            foreach (var fd in Directory.EnumerateFileSystemEntries($"{_proc}/{pid}/fd"))
+            {
+                if (!TryReadSocketInode(fd, out var inode)) continue;
+                if (info is null)
+                {
+                    info = ReadProcess(pid);
+                    if (info is null) return;
+                }
+                if (missing.Remove(inode))
+                {
+                    _owners[inode] = info;
+                    _recent.Remove(pid);
+                    _recent.Insert(0, pid);
+                    if (_recent.Count > 16) _recent.RemoveAt(_recent.Count - 1);
+                }
+                else _owners.TryAdd(inode, info);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private bool TryReadSocketInode(string fd, out ulong inode)
+    {
+        inode = 0;
+        var n = (int)readlink(fd, _link, (nuint)_link.Length);
+        if (n < 10 || n >= _link.Length || !_link.AsSpan(0, 8).SequenceEqual("socket:["u8) || _link[n - 1] != ']') return false;
+        for (var i = 8; i < n - 1; i++)
+        {
+            var c = _link[i] - '0';
+            if (c is < 0 or > 9) return false;
+            inode = inode * 10 + (ulong)c;
+        }
+        return true;
+    }
 
     public SocketTable Refresh(bool force = false, int maxAgeMs = 500)
     {
@@ -247,7 +409,7 @@ internal sealed class ProcessScanner
             if (!force && _lastRefresh != 0 && now - _lastRefresh < maxAgeMs) return _table;
             _lastRefresh = now;
             var table = new SocketTable();
-            foreach (var (file, proto) in new[] { ("tcp", 6), ("tcp6", 6), ("udp", 17), ("udp6", 17) })
+            foreach (var (file, proto, _) in Tables)
             {
                 try
                 {
@@ -260,79 +422,43 @@ internal sealed class ProcessScanner
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
 
-            var processes = new Dictionary<int, ProcessInfo>();
-            try
+            var current = new Dictionary<int, ProcessInfo?>();
+            foreach (var (inode, owner) in _owners.ToArray())
             {
-                foreach (var dir in Directory.EnumerateDirectories(_proc))
-                {
-                    if (!int.TryParse(Path.GetFileName(dir), NumberStyles.None, CultureInfo.InvariantCulture, out var pid)) continue;
-                    var info = ReadProcess(pid);
-                    if (info is not null) processes[pid] = info;
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-
-            var owners = new Dictionary<ulong, ProcessInfo>();
-            foreach (var (inode, owner) in _owners)
-            {
-                if (processes.TryGetValue(owner.Pid, out var current) && current.StartTime == owner.StartTime)
-                    owners[inode] = current;
+                if (!current.TryGetValue(owner.Pid, out var info))
+                    current[owner.Pid] = info = ReadProcess(owner.Pid);
+                if (info is not null && info.StartTime == owner.StartTime) _owners[inode] = info;
+                else _owners.Remove(inode);
             }
 
+            if (now - _lastFullFdScan > 10000)
+            {
+                _lastFullFdScan = now;
+                _orphans.Clear();
+            }
             var missing = new HashSet<ulong>();
             foreach (var s in table.All)
-                if (s.Inode != 0 && !owners.ContainsKey(s.Inode)) missing.Add(s.Inode);
-
-            var full = now - _lastFullFdScan > 5000;
-            if (missing.Count > 0 || full)
+                if (s.Inode != 0 && !_owners.ContainsKey(s.Inode) && !_orphans.Contains(s.Inode)) missing.Add(s.Inode);
+            if (missing.Count > 0)
             {
-                if (full)
-                {
-                    _lastFullFdScan = now;
-                    owners.Clear();
-                }
-                // Check newer processes first, since they are most likely to own newly opened connections.
-                IEnumerable<KeyValuePair<int, ProcessInfo>> candidates = full
-                    ? processes
-                    : processes.OrderByDescending(p => p.Key);
-                foreach (var (pid, info) in candidates)
-                {
-                    if (!full && missing.Count == 0)
-                        break;
-                    try
-                    {
-                        foreach (var fd in Directory.EnumerateFileSystemEntries(Path.Combine(_proc, pid.ToString(CultureInfo.InvariantCulture), "fd")))
-                        {
-                            string? target;
-                            try { target = ReadLink(fd); }
-                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
-                            if (target is null || !target.StartsWith("socket:[", StringComparison.Ordinal) || !target.EndsWith(']')) continue;
-                            if (ulong.TryParse(target.AsSpan(8, target.Length - 9), out var inode))
-                            {
-                                missing.Remove(inode);
-                                // Prefer the original owner only if none is known; otherwise keep a stable owner.
-                                if (!owners.TryGetValue(inode, out var existing) || pid < existing.Pid)
-                                    owners[inode] = info;
-                            }
-                        }
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                }
+                ScanDescriptors(missing, null);
+                _orphans.UnionWith(missing);
             }
 
             var live = new HashSet<ulong>(table.All.Select(s => s.Inode));
-            foreach (var inode in owners.Keys.Where(k => !live.Contains(k)).ToArray()) owners.Remove(inode);
+            foreach (var inode in _owners.Keys.Where(k => !live.Contains(k)).ToArray()) _owners.Remove(inode);
 
             foreach (var s in table.All)
             {
-                if (owners.TryGetValue(s.Inode, out var owner)) s.Process = owner;
+                if (s.Inode != 0 && _owners.TryGetValue(s.Inode, out var owner))
+                {
+                    s.Process = owner;
+                    table.Processes[owner.Pid] = owner;
+                }
                 var key = (s.Protocol, s.LocalPort);
                 if (!table.ByPort.TryGetValue(key, out var list)) table.ByPort[key] = list = [];
                 list.Add(s);
             }
-            table.Processes = processes;
-            _owners = owners;
-            _processes = processes;
             _table = table;
             return table;
         }

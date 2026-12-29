@@ -56,6 +56,11 @@ internal static class SelfTest
             Check(policy.Evaluate("/usr/bin/test", true, IPAddress.Loopback) == Policy.Decision.Allow, "Loopback remains available");
             var rules = Firewall.BuildRules(policy);
             Check(rules.Contains("queue num 42107") && !rules.Contains("bypass") && !rules.Contains("flush ruleset"), "Isolated fail-closed nftables rules");
+            var monitoring = Firewall.BuildRules(new Policy());
+            Check(monitoring.Contains("ct state new queue num 42107 bypass"), "Fail-open attribution rules");
+            var verdict = Firewall.VerdictMessage(7, true);
+            Check(BinaryPrimitives.ReadUInt16LittleEndian(verdict.AsSpan(6)) == 1 &&
+                  BinaryPrimitives.ReadUInt32BigEndian(verdict.AsSpan(28)) == 7, "NFQUEUE verdict request");
             policy.Countries["XX"] = new CountryRanges(["203.0.113.0-203.0.113.255", "2001:db8::-2001:db8::ffff"]);
             Check(policy.Evaluate(null, false, IPAddress.Parse("203.0.113.8")) == Policy.Decision.Block, "Country IPv4 blocking");
             Check(policy.Evaluate(null, false, IPAddress.Parse("2001:db8::1")) == Policy.Decision.Block, "Country IPv6 blocking");

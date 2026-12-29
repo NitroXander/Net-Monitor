@@ -48,6 +48,7 @@ namespace NetMonitor.Service.Capture
     {
         private readonly NetMonitor.Linux.Capture _capture;
         private TrafficAggregator? _sink;
+        private long _nextLookup;
         private readonly Dictionary<(int, IPAddress, int, IPAddress, int), (ProcessInfo Process, long Time)> _flows = [];
 
         public KernelNetworkTrace() => _capture = new NetMonitor.Linux.Capture(OnPacket);
@@ -76,18 +77,24 @@ namespace NetMonitor.Service.Capture
             {
                 var now = Environment.TickCount64;
                 var flow = (packet.Protocol, local, lp, remote, rp);
-                var starts = !inbound && packet.Protocol == 6 && (packet.TcpFlags & 0x12) == 0x02;
-                if (!starts && _flows.TryGetValue(flow, out var known) && now - known.Time < 60000)
+                var starts = !inbound && FlowOwners.Opens(packet);
+                if (FlowOwners.Get(packet.Protocol, local, lp, remote, rp)?.Owner is { } owner)
+                {
+                    process = owner;
+                }
+                else if (!starts && _flows.TryGetValue(flow, out var known) && now - known.Time < 60000)
                 {
                     process = known.Process;
                     _flows[flow] = (process, now);
                 }
                 else
                 {
-                    var socket = starts ? null : LinuxPlatform.Scanner.Current.Find(packet.Protocol, local, lp, remote, rp);
-                    if (socket?.Process is null)
-                        socket = LinuxPlatform.Scanner.Refresh(maxAgeMs: starts ? 5 : 20).Find(packet.Protocol, local, lp, remote, rp);
-                    process = socket?.Process;
+                    if (lp != 0 && now >= _nextLookup)
+                    {
+                        process = LinuxPlatform.Scanner.Lookup(packet.Protocol, local, lp, remote, rp)?.Process;
+                        // Throttle fallback lookups so unowned traffic cannot hold up capture.
+                        if (process is null) _nextLookup = Environment.TickCount64 + 20;
+                    }
                     if (process is not null)
                     {
                         if (_flows.Count > 10000)

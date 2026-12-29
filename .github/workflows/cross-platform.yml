@@ -58,6 +58,7 @@ jobs:
           python tools/build-linux.py --help >/dev/null
 
       - name: Build packages
+        id: packages
         run: |
           python tools/build-linux.py --arch ${{ matrix.arch }}
           python tools/verify-linux-packages.py --arch ${{ matrix.arch }}
@@ -69,12 +70,15 @@ jobs:
           tar -xzf artifacts/linux/NetMonitor-*-linux-${{ matrix.arch }}.tar.gz -C /tmp/netmonitor-test
           dir=$(find /tmp/netmonitor-test -mindepth 1 -maxdepth 1 -type d | head -n 1)
           chmod 755 /tmp/netmonitor-test
+          status=0
           sudo env "PATH=$PATH" DOTNET_ROOT="$DOTNET_ROOT" python3 tools/test-linux-integration.py "$dir/netmonitor-service" \
             --ui-tests tests/NetMonitor.Linux.UiTests/bin/Release/net10.0/NetMonitor.Linux.UiTests.dll \
-            --ui-output artifacts/linux-ui-service
+            --ui-output artifacts/linux-ui-service || status=$?
           sudo chown -R "$(id -u):$(id -g)" artifacts
+          exit "$status"
 
       - name: Install Debian package and smoke-test desktop UI
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: |
           sudo dpkg -i artifacts/linux/*.deb
           dpkg -s netmonitor
@@ -114,6 +118,7 @@ jobs:
             ui=$!
             sleep 8
             if ! kill -0 "$ui" 2>/dev/null; then exit 1; fi
+            xwininfo -root -tree
             xwininfo -root -tree | grep -i netmonitor
             result=$?
             kill "$ui" || true
@@ -128,7 +133,10 @@ jobs:
           fi
 
       - name: Install and remove tarball
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: |
+          sudo dpkg -P netmonitor 2>/dev/null || true
+          [ -d /tmp/netmonitor-test ] || { mkdir -p /tmp/netmonitor-test; tar -xzf artifacts/linux/NetMonitor-*-linux-${{ matrix.arch }}.tar.gz -C /tmp/netmonitor-test; }
           dir=$(find /tmp/netmonitor-test -mindepth 1 -maxdepth 1 -type d | head -n 1)
           sudo "$dir/install.sh" --user "$(id -un)"
           sudo systemctl is-active --quiet netmonitor.service
@@ -139,7 +147,7 @@ jobs:
         if: failure()
         run: |
           mkdir -p artifacts/linux-logs
-          sudo journalctl -u netmonitor.service --no-pager -n 200 > artifacts/linux-logs/service.log || true
+          sudo journalctl -u netmonitor.service --no-pager -n 200 | tee artifacts/linux-logs/service.log || true
           cp /tmp/netmonitor-ui.log artifacts/linux-logs/ 2>/dev/null || true
 
       - name: Upload Linux test screenshots and logs
@@ -256,7 +264,12 @@ jobs:
               --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1
           }
 
-          id=$(find_release || true)
+          # Let the Windows workflow create the draft release first.
+          for attempt in $(seq 1 40); do
+            id=$(find_release || true)
+            [ -n "$id" ] && break
+            sleep 15
+          done
           if [ -z "$id" ]; then
             gh release create "$TAG" --draft --title "$version" --generate-notes || true
             for attempt in 1 2 3 4 5; do

@@ -110,6 +110,10 @@
     <to>    public static string HostsPath =&gt; NetMonitor.Linux.LinuxPlatform.HostsPath;</to>
   </replace>
   <replace file="ProtectionManager.cs">
+    <from>        var updated = text.ToString();</from>
+    <to>        var updated = text.ToString().Replace("\r\n", "\n");</to>
+  </replace>
+  <replace file="ProtectionManager.cs">
     <from>    [LibraryImport("dnsapi.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DnsFlushResolverCache();</from>

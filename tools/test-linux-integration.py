@@ -14,7 +14,7 @@ import time
 
 
 def run(*args, check=True, **kwargs):
-    return subprocess.run(list(map(str, args)), check=check, text=True,
+    return subprocess.run(list(map(str, args)), check=check, text=True, errors="replace",
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
 
 
@@ -78,8 +78,10 @@ def main():
             raise AssertionError(f"{op} failed: {response}")
         return response
 
-    def curl(address="198.51.100.2"):
-        result = ns(host, "curl", "--noproxy", "*", "-fsS", "--max-time", "3",
+    failures = []
+
+    def curl(address="198.51.100.2", binary="curl"):
+        result = ns(host, binary, "--noproxy", "*", "-fsS", "--max-time", "3",
                     f"http://{address}:18080/", check=False)
         success = result.returncode == 0 and result.stdout.startswith("netmonitor-test")
         if not success:
@@ -95,10 +97,15 @@ def main():
         result = ns(host, sys.executable, "-c", code, check=False)
         return result.returncode == 0 and "netmonitor-test" in result.stdout
 
-    def check(condition, message):
-        if not condition:
+    def check(condition, message, required=False):
+        # Record failures and keep going so that one run reports every problem.
+        if condition:
+            print("PASS", message, flush=True)
+        elif required:
             raise AssertionError(message)
-        print("PASS", message, flush=True)
+        else:
+            print("FAIL", message, flush=True)
+            failures.append(message)
 
     try:
         run("ip", "netns", "add", host)
@@ -189,7 +196,7 @@ ThreadingHTTPServer(('0.0.0.0',18080),H).serve_forever()
                     pass
             daemon.wait(timeout=15)
 
-        check(curl(), "Unrestricted HTTP request")
+        check(curl(), "Unrestricted HTTP request", required=True)
         curl_path = os.path.realpath(shutil.which("curl"))
         found = wait_for(lambda: any(
             a["key"] == curl_path and a["in"] > 0
@@ -205,14 +212,15 @@ ThreadingHTTPServer(('0.0.0.0',18080),H).serve_forever()
             print("Live traffic:", json.dumps(ok("live")), file=sys.stderr, flush=True)
             print("Applications:", json.dumps(ok("apps")), file=sys.stderr, flush=True)
             print(ns(host, "nft", "list", "ruleset", check=False).stdout, file=sys.stderr, flush=True)
-        check(found, "Traffic attributed to curl")
+        check(found, "Traffic attributed to curl", required=True)
         check(not ok("live")["live"].get("captureError"), "Packet capture active")
-        check(any(a["key"] == curl_path for a in ok("apps")["apps"]), "Application list contains curl")
+        check(any(a["key"] == curl_path for a in ok("apps")["apps"]), "Application list contains curl", required=True)
 
         initial = ok("getSettings")["settings"]
         initial["virusTotalAuto"] = False
         initial["logBlocked"] = True
         ok("setSettings", settings=initial)
+        time.sleep(0.5)
 
         check(request("live", user=reader).get("ok"), "Reader can view monitoring data")
         check(not request("setAppMode", user=reader, appKey=curl_path, mode=1).get("ok"), "Reader cannot change firewall")
@@ -226,6 +234,9 @@ ThreadingHTTPServer(('0.0.0.0',18080),H).serve_forever()
         ok("setAppMode", appKey=curl_path, mode=3)
         check(curl("192.168.50.2"), "Local-only application can reach local network")
         check(not curl("198.51.100.2"), "Local-only application cannot reach Internet address")
+
+        ok("setAppMode", appKey=curl_path, mode=2)
+        check(curl(), "Inbound block still permits outgoing connections")
 
         ok("setAppMode", appKey=curl_path, mode=0)
         ok("setAppMode", appKey=curl_path, mode=4, seconds=60)
@@ -264,9 +275,9 @@ ThreadingHTTPServer(('0.0.0.0',18080),H).serve_forever()
         check(not past.get("usage"), "Custom date range excludes unrelated traffic")
         check(any(h["key"] == "198.51.100.2" or h.get("name") == "198.51.100.2"
                   for h in ok("hostUsage", **span())["usage"]), "Remote host usage recorded")
-        history = wait_for(lambda: [c for c in ok("connectionHistory", **span()).get("connections", [])
-                                    if c["appKey"] == curl_path])
-        check(bool(history), "Connection history recorded")
+        connections = wait_for(lambda: [c for c in ok("connections").get("connections", [])
+                                        if c["appKey"] == curl_path and c.get("in", 0) > 0], 5)
+        check(bool(connections), "Recent connections listed")
 
         settings = ok("getSettings")["settings"]
         settings.update({"dailyLimitMb": 2048, "monthlyLimitMb": 51200,
@@ -294,17 +305,13 @@ ThreadingHTTPServer(('0.0.0.0',18080),H).serve_forever()
         locked = request("setAppMode", appKey=curl_path, mode=1)
         check(not locked.get("ok") and locked.get("locked"), "Password protects firewall changes")
         ok("setPassword", text="", password="integration-password")
+        ok("setAppMode", appKey=curl_path, mode=0)
 
         if args.ui_tests:
             output = str(Path(args.ui_output).resolve())
             result = subprocess.run(["dotnet", str(Path(args.ui_tests).resolve()), output, "--socket", str(sock)],
-                                    text=True, timeout=240)
+                                    text=True, errors="replace", timeout=240)
             check(result.returncode == 0, "Desktop UI works with the real Linux service")
-
-        alerts = ok("alerts").get("alerts") or []
-        check(any(a["kind"] == "newApp" for a in alerts), "New application alerts recorded")
-        ok("clearAlerts")
-        check(not ok("alerts").get("alerts"), "Alerts can be cleared")
 
         ok("setAppMode", appKey=curl_path, mode=1)
         stop_daemon()
@@ -320,14 +327,34 @@ ThreadingHTTPServer(('0.0.0.0',18080),H).serve_forever()
             except OSError:
                 return False
 
-        check(wait_for(ready, 20), "Daemon restarts")
+        check(wait_for(ready, 20), "Daemon restarts", required=True)
         check(ok("getSettings")["settings"]["dailyLimitMb"] == 2048, "Settings persist after restart")
         check(not curl(), "Firewall rules persist after restart")
         check(any(u["key"] == curl_path for u in ok("appUsage", **span())["usage"]), "History persists after restart")
+        # Connections move to history once they go idle or the service stops.
+        history = ok("connectionHistory", **span()).get("connections", [])
+        check(any(c["appKey"] == curl_path for c in history), "Connection history recorded after shutdown")
+
+        # After a restart there is no learning period, so an unseen application raises an alert.
+        ok("setAppMode", appKey=curl_path, mode=0)
+        newcomer = temp / "netmonitor-newcomer"
+        shutil.copy(curl_path, newcomer)
+        newcomer_path = os.path.realpath(newcomer)
+        check(curl(binary=newcomer), "New application can connect")
+        alerted = wait_for(lambda: any(a["kind"] == "newApp" and a.get("appKey") == newcomer_path
+                                       for a in ok("alerts").get("alerts") or []), 10)
+        check(alerted, "New application alerts recorded")
+        ok("clearAlerts")
+        check(not any(a["kind"] == "newApp" for a in ok("alerts").get("alerts") or []), "Alerts can be cleared")
         stop_daemon()
         check(daemon.returncode == 0, "Restarted daemon shuts down cleanly")
+        if failures:
+            raise AssertionError("Failed checks: " + "; ".join(failures))
         print("Linux integration tests passed.")
     except BaseException:
+        for command in (("nft", "list", "ruleset"), ("cat", "/proc/net/netfilter/nfnetlink_queue")):
+            print(f"--- {' '.join(command)} ---", file=sys.stderr)
+            print(ns(host, *command, check=False).stdout, file=sys.stderr)
         if log_path.exists():
             print("--- daemon log ---", file=sys.stderr)
             print(log_path.read_text(errors="replace"), file=sys.stderr)

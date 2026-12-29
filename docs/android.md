@@ -26,7 +26,7 @@ Never commit signing keys. Debug and release APKs signed with different keys can
 Copy the APK to the phone and open it, allowing installation from that source when Android asks. Or install over USB:
 
 ```powershell
-& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r artifacts/android/NetMonitor-0.1.3-android-debug.apk
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r artifacts/android/NetMonitor-0.2.0-android-debug.apk
 ```
 
 1. **Usage access**: open NetMonitor and tap **Grant usage access**, then enable access for NetMonitor. This allows per-app usage and history through `NetworkStatsManager`.
